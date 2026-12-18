@@ -145,8 +145,9 @@ test('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yen
   const runs = () => { try { return fs.readFileSync(path.join(T, 'runs.txt'), 'utf8').trim().split('\n').map(l => JSON.parse(l)); } catch { return []; } };
   const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
   w('claude.json', { oauthAccount: { accountUuid: 'a1', emailAddress: 'a@x' } });
-  w('kok/remote-control', `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(path.join(T, 'runs.txt'))}, JSON.stringify({ pid: process.pid, cwd: process.cwd(), args: process.argv.slice(2), env: Object.keys(process.env).filter(k => /^(CLAUDE|VSCODE_)/.test(k)) }) + '\\n');
+  w('kok/remote-control', `const fs = require('fs');
     const mode = fs.readFileSync(${JSON.stringify(path.join(T, 'mode.txt'))}, 'utf8');
+    fs.appendFileSync(${JSON.stringify(path.join(T, 'runs.txt'))}, JSON.stringify({ pid: process.pid, cwd: process.cwd(), args: process.argv.slice(2), env: Object.keys(process.env).filter(k => /^(CLAUDE|VSCODE_)/.test(k)) }) + '\\n');
     if (mode === 'onay') { console.error('\\x1b[1mEnable Remote Control? (y/n)\\x1b[0m answer y once'); process.exit(1); }
     if (mode === 'hata') { console.error('baglanti yok'); process.exit(1); }
     setInterval(() => {}, 1000);`);
@@ -159,7 +160,7 @@ test('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yen
 
   w('mode.txt', 'ac');
   phone.start(root);
-  await until('acik', () => phone.status().phase === 'acik');
+  await until('acik', () => phone.status().phase === 'acik' && runs().length === 2);   // 'acik' sureye bagli, kayit sonra gelebilir
   delete process.env.CLAUDECODE;
   const last = runs().at(-1);
   assert.deepEqual([fs.realpathSync.native(last.cwd), last.args, last.env], [fs.realpathSync.native(root), ['--name', 'Projeler', '--permission-mode', 'default'], []]);
@@ -179,7 +180,7 @@ test('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yen
   assert.equal(phone.status().running, true);
 
   w('mode.txt', 'ac');
-  await until('yeniden', () => phone.status().phase === 'acik');
+  await until('yeniden', () => phone.status().phase === 'acik' && alive(runs().at(-1).pid));
   const pid = runs().at(-1).pid;
   phone.stop();
   await until('kapali', () => !alive(pid));
@@ -201,7 +202,7 @@ test('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yen
   os.uptime = uptime;
   w('telefon/telefon.json', { pid: 0, at: Date.now() - 600000, phase: 'acik' });
   login();
-  await until('giris', () => phone.status().phase === 'acik');
+  await until('giris', () => phone.status().phase === 'acik' && runs().length > before);
   assert.equal(runs().length, before + 1);
   phone.stop();
   await until('giris kapali', () => !alive(runs().at(-1).pid));
