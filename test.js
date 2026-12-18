@@ -1,0 +1,429 @@
+// node --test test.js   (gercek ayarlara dokunmaz, gecici klasorde calisir)
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const path = require('path');
+
+const T = fs.mkdtempSync(path.join(os.tmpdir(), 'sap-panel-'));
+const w = (p, v) => { const f = path.join(T, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v, null, 2)); return f; };
+const r = p => JSON.parse(fs.readFileSync(path.join(T, p), 'utf8'));
+
+process.env.SAP_SYSTEMS_FILE = path.join(T, 'cfg', 'systems.json');
+process.env.SAP_PANEL_SAPSHCUT = process.execPath;   // gercek SAP GUI yerine zararsiz bir program
+process.env.SAP_PANEL_KOK = path.join(T, 'kok');
+process.env.SAP_PANEL_LOGON = path.join(T, 'logon.xml');
+process.env.SAP_PANEL_VPN_LISTE = JSON.stringify([
+  { type: 'forticlient', tunnel: 'Ornek', site: '1.1.1.1:443' }, { type: 'forticlient', tunnel: 'Yalın VPN', site: '2.2.2.2' },
+  { type: 'globalprotect', tunnel: '', site: 'vpn.firma.net' }]);
+const c = require('./cekirdek.js');
+// Telefon: claude.exe yerine node, node da kok klasordeki "remote-control" dosyasini calistirir.
+process.env.PROJELER_TELEFON_DIR = path.join(T, 'telefon');
+process.env.PROJELER_CLAUDE = process.execPath;
+process.env.PROJELER_CLAUDE_AYAR = path.join(T, 'claude.json');
+process.env.PROJELER_TIK = '300';
+const phone = require('./telefon.js');
+process.env.PROJELER_VPN_DIR = path.join(T, 'vpn-durum');
+process.env.PROJELER_VPN_SURE = JSON.stringify({ poll: 5, open: 100, login: 300, code: 300, idle: 60, blind: 20, busy: 20, reach: 0, alert: 30, back: 60, quiet: 1500, page: 0, outlook: 1500 });
+const forti = require('./forti.js');
+const ortak = require('./vpn-ortak.js');
+const cp = require('./checkpoint.js');
+
+const mcp = s => `{\r\n  "mcpServers": { "sap": { "env": { "SAP_SYSTEM": "${s}" } } }\r\n}\r\n`;
+function reset() {
+  w('cfg/systems.json', { defaultSystem: 'ornek', systems: {
+    ornek: { url: 'https://10.0.0.1:44300', client: '200', user: 'U', password: 'p1', language: 'TR', readOnly: false, ekstra: 5 },
+    'ornek-http': { url: 'http://10.0.0.1:8000', client: '200', user: 'u', password: 'p1' },
+    'ornek-qa': { url: 'https://10.0.0.2', client: '200', user: 'U', password: 'p1', readOnly: true },
+    yalin: { url: 'https://10.0.0.3/', client: '100', user: 'H', password: 'p2', description: 'Yeni (PRD)' } } });
+  w('cfg/vpn/vpn.json', { ornek: { type: 'forticlient', tunnel: 'Ornek', user: 'a', sap_systems: ['ornek', 'ornek-qa'] } });
+  w('kok/musteri/ornek/app/.mcp.json', mcp('ornek'));
+  w('kok/musteri/sirket/not.txt', 'x');
+  w('kok/urun/urun_x/CLAUDE.md', 'x');
+  w('logon.xml', '<Service type="SAPGUI" name="DEV" systemid="DEV" server="10.0.0.1:3200"/><Service type="SAPGUI" name="Y Shadow" systemid="XXX" server="10.0.0.3:3200"/>'
+    + '<Service type="SAPGUI" name="Y&amp;Z &#x131;" systemid="PRD" server="10.0.0.3:3210"/><Service type="Reference" name="R"/>');
+}
+const form = o => ({ url: 'https://10.0.0.1:44300', client: '200', user: 'U', password: '', language: 'tr', insecureTls: true, readOnly: false, description: '', gui: '', ...o });
+test.beforeEach(reset);
+test.after(() => { phone.stop(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+
+test('durum: klasor, eslesme, ayni hesap, sifre sizmaz', async () => {
+  const s = await c.state();
+  assert.deepEqual(s.folders.map(f => f.group + ':' + f.label), ['musteri:ornek / app', 'musteri:sirket', 'urun:urun_x', 'ortak:kok']);
+  const d = s.systems.find(x => x.name === 'ornek');
+  assert.deepEqual([d.auto, d.same, d.folders, d.vpns], ['DEV (10.0.0.1:3200)', ['ornek-http'], ['ornek / app'], ['ornek']]);
+  assert.equal(s.systems.find(x => x.name === 'yalin').auto, 'Y&Z ı (10.0.0.3:3210)');
+  assert.deepEqual(s.detected.map(x => [x.name, x.systems]), [['firma', []], ['yalin-vpn', ['yalin']]]);
+  assert.ok(!/"p1"|"p2"/.test(JSON.stringify(s)));
+});
+
+test('sifre degisimi: bos birakilan korunur, istenirse ikiz kayit da degisir, bilinmeyen alan kalir', async () => {
+  let v = (await c.state()).systems.find(x => x.name === 'ornek').version;
+  assert.equal(c.saveSystem({ old: 'ornek', name: 'ornek', version: v, form: form({ user: 'U2' }) }).ok, true);
+  assert.deepEqual([r('cfg/systems.json').systems.ornek.password, r('cfg/systems.json').systems.ornek.ekstra], ['p1', 5]);
+  reset();
+  v = (await c.state()).systems.find(x => x.name === 'ornek').version;
+  assert.deepEqual(c.saveSystem({ old: 'ornek', name: 'ornek', version: v, syncPassword: true, form: form({ password: 'yeni"ş' }) }).also, ['ornek-http']);
+  const s = r('cfg/systems.json').systems;
+  assert.deepEqual([s.ornek.password, s['ornek-http'].password, s['ornek-qa'].password], ['yeni"ş', 'yeni"ş', 'p1']);
+});
+
+test('ad degisimi klasoru, VPN\'i ve varsayilani da duzeltir, sira korunur', async () => {
+  const v = (await c.state()).systems.find(x => x.name === 'ornek').version;
+  assert.equal(c.saveSystem({ old: 'ornek', name: 'Ornek-Dev', version: v, form: form() }).ok, true);
+  assert.deepEqual([Object.keys(r('cfg/systems.json').systems)[0], r('cfg/systems.json').defaultSystem], ['ornek-dev', 'ornek-dev']);
+  assert.equal(fs.readFileSync(path.join(T, 'kok/musteri/ornek/app/.mcp.json'), 'utf8'), mcp('ornek-dev'));
+  assert.deepEqual(r('cfg/vpn/vpn.json').ornek.sap_systems, ['ornek-dev', 'ornek-qa']);
+});
+
+test('hatali giris ve cakisma yazmaz', async () => {
+  const before = fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8');
+  const v = (await c.state()).systems.find(x => x.name === 'ornek').version;
+  const t = (name, f, extra) => c.saveSystem({ old: 'ornek', name, version: v, form: form(f), ...extra });
+  assert.equal(t('satıcı').field, 'name');
+  assert.equal(t('yalin').field, 'name');
+  assert.equal(t('ornek', { url: '10.0.0.1' }).field, 'url');
+  assert.equal(t('ornek', { client: '1' }).field, 'client');
+  assert.equal(t('ornek', { user: '' }).field, 'user');
+  assert.equal(c.saveSystem({ old: null, name: 'yeni', form: form() }).field, 'password');
+  assert.equal(t('ornek', {}, { version: 'eski' }).conflict, true);
+  assert.equal(fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8'), before);
+});
+
+test('silme, yedek siniri, bozuk dosya', () => {
+  c.deleteSystem('ornek');
+  assert.ok(!r('cfg/systems.json').systems.ornek && !r('cfg/systems.json').defaultSystem);
+  assert.deepEqual(r('cfg/vpn/vpn.json').ornek.sap_systems, ['ornek-qa']);
+  w('cfg/backup/systems-elle.json', 'x');
+  for (let i = 0; i < 13; i++) { c.updateJson(c.P.systems, x => x); const t = Date.now(); while (Date.now() - t < 3); }
+  const b = fs.readdirSync(path.join(T, 'cfg/backup')).filter(f => f.startsWith('systems-'));
+  assert.equal(b.length, 11);
+  assert.ok(b.includes('systems-elle.json'));
+  w('cfg/systems.json', '{bozuk');
+  assert.throws(() => c.deleteSystem('yalin'), /okunamadı/);
+  assert.equal(fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8'), '{bozuk');
+});
+
+test('VPN sifresi sifreli durur ve geri acilir', async () => {
+  const f = { type: 'forticlient', tunnel: 'Yalın VPN', site: '2.2.2.2', user: 'ali', password: 'Şif"re\\1 €$', otp: 'sms', systems: ['yalin'], note: '' };
+  assert.equal((await c.saveVpn({ old: null, name: 'yalin-vpn', form: f })).ok, true);
+  const raw = fs.readFileSync(c.P.vpn, 'utf8');
+  assert.ok(!raw.includes('re\\\\1'));
+  assert.equal(await c.reveal('vpn', 'yalin-vpn'), 'Şif"re\\1 €$');
+  const enc = r('cfg/vpn/vpn.json')['yalin-vpn'].passwordEnc;
+  const v = (await c.state()).vpns.find(x => x.name === 'yalin-vpn');
+  await c.saveVpn({ old: 'yalin-vpn', name: 'yalin-vpn', version: v.version, form: { ...f, password: '', user: 'veli' } });
+  assert.deepEqual([r('cfg/vpn/vpn.json')['yalin-vpn'].user, r('cfg/vpn/vpn.json')['yalin-vpn'].passwordEnc], ['veli', enc]);
+});
+
+test('GUI: ulasilamayan sistemde giris denenmez, ulasilanda dogru komut gider', async () => {
+  const un = await c.openGui('yok');
+  assert.match(un.error, /yok/);
+  const srv = net.createServer(s => s.destroy()).listen(0, '127.0.0.1');
+  await new Promise(x => srv.on('listening', x));
+  const port = srv.address().port;
+  // sapshcut yerine zararsiz bir program
+  w('logon.xml', `<Service type="SAPGUI" name="HR  Dev ı" systemid="X" server="127.0.0.1:${port}"/><Service type="SAPGUI" name="Kapali" systemid="X" server="127.0.0.1:1"/>`);
+  w('cfg/systems.json', { systems: { a: { url: 'https://x', user: 'U', password: 'p"1 2', client: '100', gui: 'HR  Dev ı' }, b: { url: 'https://x', user: 'U', password: 'p', gui: 'Kapali' } } });
+  w('cfg/vpn/vpn.json', { dv: { type: 'forticlient', sap_systems: ['b'] } });
+  const b = await c.openGui('b');
+  assert.deepEqual([b.ok, b.unreachable, b.vpns], [false, true, ['dv']]);
+  assert.deepEqual(await c.openGui('A'), { ok: true, name: 'a', entry: 'HR  Dev ı' });
+  srv.close();
+});
+
+test('arama Turkce harf ayirmaz', () => {
+  assert.equal(c.fold('SATICI İzmir Çağ'), c.fold('satıcı izmir çağ'));
+  assert.equal(c.slug('Yalın VPN'), 'yalin-vpn');
+});
+
+test('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yenilenir, kapanir', async () => {
+  const root = path.join(T, 'kok');
+  const until = async (what, fn) => { for (let i = 0; i < 300; i++) { if (fn()) return; await new Promise(x => setTimeout(x, 100)); } assert.fail(`${what}: ${JSON.stringify(phone.status())}`); };
+  const runs = () => { try { return fs.readFileSync(path.join(T, 'runs.txt'), 'utf8').trim().split('\n').map(l => JSON.parse(l)); } catch { return []; } };
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  w('claude.json', { oauthAccount: { accountUuid: 'a1', emailAddress: 'a@x' } });
+  w('kok/remote-control', `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(path.join(T, 'runs.txt'))}, JSON.stringify({ pid: process.pid, cwd: process.cwd(), args: process.argv.slice(2), env: Object.keys(process.env).filter(k => /^(CLAUDE|VSCODE_)/.test(k)) }) + '\\n');
+    const mode = fs.readFileSync(${JSON.stringify(path.join(T, 'mode.txt'))}, 'utf8');
+    if (mode === 'onay') { console.error('\\x1b[1mEnable Remote Control? (y/n)\\x1b[0m answer y once'); process.exit(1); }
+    if (mode === 'hata') { console.error('baglanti yok'); process.exit(1); }
+    setInterval(() => {}, 1000);`);
+
+  process.env.CLAUDECODE = '1';
+  w('mode.txt', 'onay');
+  phone.start(root);
+  await until('onay', () => phone.status().phase === 'onay');
+  assert.equal(phone.status().running, false);
+
+  w('mode.txt', 'ac');
+  phone.start(root);
+  await until('acik', () => phone.status().phase === 'acik');
+  delete process.env.CLAUDECODE;
+  const last = runs().at(-1);
+  assert.deepEqual([fs.realpathSync.native(last.cwd), last.args, last.env], [fs.realpathSync.native(root), ['--name', 'Projeler', '--permission-mode', 'default'], []]);
+  assert.equal(phone.status().account, 'a@x');
+  const n = runs().length;
+  phone.start(root);                                  // ikinci kez baslatmak ikinci baglanti acmaz
+  await new Promise(x => setTimeout(x, 900));
+  assert.equal(runs().length, n);
+
+  w('claude.json', { oauthAccount: { accountUuid: 'b2', emailAddress: 'b@x' } });
+  await until('hesap', () => runs().length === n + 1 && phone.status().phase === 'acik' && phone.status().account === 'b@x');
+  assert.equal(alive(last.pid), false);
+
+  w('mode.txt', 'hata');
+  process.kill(runs().at(-1).pid);
+  await until('hata', () => phone.status().phase === 'hata');
+  assert.equal(phone.status().running, true);
+
+  w('mode.txt', 'ac');
+  await until('yeniden', () => phone.status().phase === 'acik');
+  const pid = runs().at(-1).pid;
+  phone.stop();
+  await until('kapali', () => !alive(pid));
+  await new Promise(x => setTimeout(x, 700));
+  assert.deepEqual([phone.status().running, phone.status().phase, phone.status().off], [false, 'kapali', true]);
+
+  // Windows oturum acilisi: panelden kapatildiysa baslamaz, kapatilmadiysa baslar.
+  const login = () => require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'telefon.js'), 'giris', root]);
+  const before = runs().length;
+  login();
+  await new Promise(x => setTimeout(x, 900));
+  assert.deepEqual([runs().length, phone.status().off], [before, true]);
+  // Eski bekcinin numarasi yeniden baslamadan sonra baska bir programdaysa calisiyor sayilmaz.
+  w('telefon/telefon.json', { pid: process.pid, at: Date.now() - 20000, phase: 'acik' });
+  const uptime = os.uptime;
+  assert.equal(phone.status().running, true);
+  os.uptime = () => 5;
+  assert.equal(phone.status().running, false);
+  os.uptime = uptime;
+  w('telefon/telefon.json', { pid: 0, at: Date.now() - 600000, phase: 'acik' });
+  login();
+  await until('giris', () => phone.status().phase === 'acik');
+  assert.equal(runs().length, before + 1);
+  phone.stop();
+  await until('giris kapali', () => !alive(runs().at(-1).pid));
+});
+
+test('forti: adres ve gunlukteki bozuk Turkce adlar', () => {
+  assert.deepEqual([forti.address('a.b.com:10443'), forti.address('https://a.b.com:4443/x'), forti.address('a.b')], [{ host: 'a.b.com', port: 10443 }, { host: 'a.b.com', port: 4443 }, { host: 'a.b', port: 443 }]);
+  assert.ok(forti.sameTunnel('vpnstate=connected vpntunnel="YalÄ±n VPN"', 'Yalın VPN'));
+  assert.ok(forti.sameTunnel('vpntunnel=BETA vpnuser=x', 'BETA'));
+  assert.ok(!forti.sameTunnel('vpntunnel=BETA2', 'BETA') && !forti.sameTunnel('vpntunnel="Yalxn VPN"', 'Yalın VPN'));
+});
+
+/** FortiClient yerine gecen surucu. log: Connect'ten sonra gunluge dusecek satirlar. */
+function fakeForti(o = {}) {
+  const sent = [], view = { Open: true, Page: !o.blind, Login: true, Busy: false, Tunnel: 'BETA', User: '', PassLength: 0, Prompt: '', Notice: '', Cert: false, Up: false };
+  let clicked = false;
+  forti.setDriver(() => ({ close() {}, async send(cmd, a) {
+    if (['connect', 'answer', 'cert', 'stop', 'close'].includes(cmd)) sent.push(cmd);
+    if (cmd === 'outlook') sent.push(`outlook:${a.start}`);
+    switch (cmd) {
+      case 'outlook': return o.outlook ? o.outlook.length > 1 ? o.outlook.shift() : o.outlook[0] : 'hazir';
+      case 'open': { const fresh = !view.Open; if (fresh && o.blind !== 'hep') view.Page = true; view.Open = true; return fresh; }
+      case 'close': view.Open = false; return true;
+      case 'tunnel': return { found: true, server: 'vpn.x.com:443' };
+      case 'probe': return { print: o.print || 'aa', valid: false, subject: 'x', until: '' };
+      case 'up': return !!o.up;
+      case 'last': return { id: 1, text: 'vpnstate=connected vpntunnel=' + o.up };
+      case 'select': view.Tunnel = o.stuck || a.name; return view.Tunnel;
+      case 'sms': assert.match(a.after, /^13\d{16}$/); return o.sms || [];
+      case 'mailmark': return ['eski'];
+      case 'mail': assert.deepEqual(a.skip, ['eski']); assert.ok(Math.abs(a.after - Date.now()) < 60000); return o.mail || [];
+      case 'fill': view.User = a.user; view.PassLength = a.pass.length; return true;
+      case 'mark': return o.mark || { log: 10, alert: 5 };
+      case 'read': return { ...view, ...(clicked && o.after ? o.after(sent) : {}) };
+      case 'connect': assert.deepEqual(a, { tunnel: 'Ornek', user: 'a', length: 6 }); clicked = true; return true;
+      case 'events': return { log: clicked && (!o.logAfter || sent.includes(o.logAfter)) ? (o.log || []).map(text => ({ id: 11, text })) : [], alert: [] };
+      default: return true;
+    }
+  } }));
+  return sent;
+}
+async function vpnProfile(password = 'sifre1', more = {}) {
+  fs.rmSync(path.join(T, 'vpn-durum'), { recursive: true, force: true });
+  w('cfg/vpn/vpn.json', { ornek: { type: 'forticlient', tunnel: 'Ornek', user: 'a', passwordEnc: await c.protect(password), sap_systems: [], ...more } });
+}
+
+test('forti: basari yalnizca bu baglantinin gunluk satirindan anlasilir', async () => {
+  await vpnProfile();
+  let sent = fakeForti({ log: ['vpnstate=connected vpntunnel=Ornek'] });
+  const r = await forti.connect('ornek');
+  assert.deepEqual([r.ok, sent], [true, ['close', 'connect']]);
+  sent = fakeForti({ log: ['vpnstate=connected vpntunnel=BETA'], after: () => ({ Login: false, Busy: true }) });
+  assert.deepEqual([(await forti.connect('ornek')).reason, sent.filter(x => x === 'connect').length], ['timeout', 1]);
+  assert.equal((await forti.connect('ornek')).reason, 'locked');
+});
+
+test('forti: supheli durumda Connect\'e hic basilmaz', async () => {
+  for (const [o, reason] of [[{ stuck: 'BETA' }, 'window'], [{ mark: { log: null, alert: 1 } }, 'window'], [{ up: 'BETA' }, 'other']]) {
+    await vpnProfile();
+    const sent = fakeForti(o), r = await forti.connect('ornek');
+    assert.deepEqual([r.ok, r.reason, r.sent, sent.includes('connect')], [false, reason, false, false]);
+  }
+  await vpnProfile('şifre1');
+  assert.equal((await forti.connect('ornek')).reason, 'letters');
+  await vpnProfile();
+  fakeForti({ log: ['vpnstate=connected vpntunnel=Ornek'] }); await forti.connect('ornek');
+  const sent = fakeForti({ print: 'bb' });
+  assert.deepEqual([(await forti.connect('ornek')).reason, sent], ['cert', []]);
+});
+
+test('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async () => {
+  await vpnProfile();
+  let sent = fakeForti({ blind: true, log: ['vpnstate=connected vpntunnel=Ornek'] });
+  assert.deepEqual([(await forti.connect('ornek')).ok, sent], [true, ['close', 'connect']]);
+  sent = fakeForti({ blind: 'hep' });
+  assert.deepEqual([(await forti.connect('ornek')).reason, sent], ['window', ['close']]);
+});
+
+test('forti: kod SMS bildiriminden okunur, gonderen ogrenilir, emin olunmayan mesaj kullanilmaz', async () => {
+  assert.deepEqual(['User name: ali.2026\nToken code: 123456 B001', 'Tek kullanımlık şifreniz: 4821', '778899 VPN doğrulama kodunuzdur', 'Kampanya kodu 1234, son gün 2026', 'Bakiyeniz 1500 TL', 'Saat 13:45 kod bekleniyor', 'AuthCode: 654321\nYour authentication token code is 654321.'].map(ortak.smsCode),
+    ['123456', '4821', '778899', '1234', '', '', '654321']);
+  assert.equal(ortak.pickCode([{ sender: 'BANKA', text: 'Tek kullanımlık şifre: 111111' }, { sender: 'VPN', text: 'Token code: 222222' }], ''), null);
+  assert.equal(ortak.pickCode([{ sender: 'MAGAZA', text: 'Kampanya kodu 1234' }], ''), null);
+  assert.equal(ortak.pickCode([{ sender: 'BANKA', text: 'Şifre: 111111' }, { sender: 'VPN', text: 'Token code: 222222' }], 'VPN').code, '222222');
+  assert.equal(ortak.pickCode([{ sender: 'BANKA', text: '111111' }, { sender: 'Satıcı ', text: 'Giris icin 333333' }], 'SATICI').code, '333333');
+  assert.equal(ortak.pickCode([{ sender: 'SATICI', text: '333333 ya da 444444' }], 'SATICI'), null);
+  await vpnProfile();
+  const go = () => forti.connect('ornek', { onCode: () => new Promise(() => {}) });
+  const ask = s => ({ Login: false, Busy: true, Prompt: s.includes('answer') ? '' : 'Enter token' });
+  let sent = fakeForti({ after: ask, sms: [{ sender: 'VPN', text: 'Token code: 222222 B001' }], logAfter: 'answer', log: ['vpnstate=connected vpntunnel=Ornek'] });
+  assert.deepEqual([(await go()).ok, sent.filter(x => x === 'answer').length], [true, 1]);
+  assert.deepEqual(r('vpn-durum/vpn-durum.json').senders, { 'vpn.x.com:443|a': 'VPN' });
+  sent = fakeForti({ after: ask, mail: [{ sender: 'baska@x.com', text: 'AuthCode: 111111' }] });
+  assert.deepEqual([(await go()).reason, sent.includes('answer')], ['cancelled', false]);
+  await vpnProfile();
+  sent = fakeForti({ after: ask, mail: [{ sender: 'vpn@x.com', text: 'AuthCode: 333333\nYour authentication token code is 333333.' }], logAfter: 'answer', log: ['vpnstate=connected vpntunnel=Ornek'] });
+  assert.deepEqual([(await go()).ok, r('vpn-durum/vpn-durum.json').senders], [true, { 'vpn.x.com:443|a': 'vpn@x.com' }]);
+});
+
+test('forti: kod e-postayla gelecekse kapali Outlook Connect\'ten once acilir', async () => {
+  const ask = s => ({ Login: false, Busy: true, Prompt: s.includes('answer') ? '' : 'Enter token' });
+  const mail = [{ sender: 'vpn@x.com', text: 'AuthCode: 333333' }], ok = { logAfter: 'answer', log: ['vpnstate=connected vpntunnel=Ornek'] };
+  const go = async (o, more = { otp: 'mail' }) => {
+    await vpnProfile('sifre1', more);
+    const steps = [], sent = fakeForti({ after: ask, mail, ...ok, ...o });
+    const res = await forti.connect('ornek', { onStep: x => steps.push(x), onCode: () => new Promise(() => {}) });
+    return { res, steps, sent };
+  };
+  // Kapali: erken acilir, Connect'ten once hazir olmasi beklenir, kod mailden okunur.
+  let { res, steps, sent } = await go({ outlook: ['aciliyor', 'aciliyor', 'aciliyor', 'hazir'] });
+  assert.deepEqual([res.ok, sent.slice(0, 5)], [true, ['outlook:true', 'close', 'outlook:true', 'outlook:false', 'outlook:false']]);
+  assert.ok(sent.indexOf('connect') > sent.lastIndexOf('outlook:false') && steps.includes('Outlook açılıyor, kod e-postayla gelecek'));
+  // Acik: beklenmez.
+  ({ res, sent } = await go({}));
+  assert.deepEqual([res.ok, sent.filter(x => x.startsWith('outlook'))], [true, ['outlook:true', 'outlook:true']]);
+  // Acilmazsa yine baglanilir, kod elle girilir.
+  ({ res, steps, sent } = await go({ outlook: ['aciliyor'], mail: [] }));
+  assert.deepEqual([res.reason, sent.includes('connect')], ['cancelled', true]);
+  assert.ok(steps.some(x => /Outlook zamanında açılmadı/.test(x)));
+  ({ steps } = await go({ outlook: ['yok'], mail: [] }));
+  assert.ok(steps.some(x => /Klasik Outlook bulunamadı/.test(x)));
+  // Kod SMS ile ya da hic gelmeyecekse Outlook'a dokunulmaz.
+  for (const otp of ['sms', '', 'app']) assert.ok(!(await go({ mail: [] }, { otp })).sent.some(x => x.startsWith('outlook')));
+});
+
+test('forti: kilit yeni sifreyle acilir, kod ikinci kez gonderilmez', async () => {
+  await vpnProfile();
+  fakeForti({ log: ['msg="SSLVPN tunnel connection failed" vpntunnel=Ornek'] });
+  assert.equal((await forti.connect('ornek')).reason, 'refused');
+  assert.equal((await forti.connect('ornek')).reason, 'locked');
+  const keep = r('vpn-durum/vpn-durum.json');
+  await vpnProfile('sifre2');
+  w('vpn-durum/vpn-durum.json', keep);
+  let n = 0;
+  const sent = fakeForti({ after: s => ({ Login: false, Busy: true, Prompt: s.includes('answer') && n++ < 1 ? '' : 'Enter token' }) });
+  const a = await forti.connect('ornek', { onCode: async () => '123456' });
+  assert.deepEqual([a.reason, sent.filter(x => x === 'answer').length, sent.filter(x => x === 'connect').length], ['code', 1, 1]);
+});
+
+const INFO = s => `\nTrac connections:\n\nConn 1.1.1.1:\n\tgw: 1.1.1.1\n\tstatus: ${s}\n\tactive site: true\n\tgateway list: \n\t (Idle)\tx\n\n\nConn vpn.baska.com:\n\tgw: 2.2.2.2\n\tstatus: ${'Idle'}\n\n`;
+const stamp = (d = new Date()) => `[${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]} ${[d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(':')}]`;
+const ONCE = 'No need to upgrade client, client version is 1';
+/** Check Point yerine gecen program. after(sent): Connect'ten sonraki ekran, log: sonrasinda gunluge dusen satirlar. */
+function fakeCp(o = {}) {
+  const sent = [], view = { Open: true, Site: '1.1.1.1', Login: true, User: '', PassLength: 0, Code: false, Text: '', Changed: o.changed || '' };
+  let log = o.old || '', status = o.status || 'Idle';
+  const add = l => { for (const x of l) log += `${stamp()} ${x}\n`; };
+  cp.setClient({
+    installed: () => true, size: () => log.length, since: n => log.slice(n),
+    trac: async (cmd) => {
+      if (cmd === 'info') return INFO(status);
+      sent.push(cmd);
+      if (cmd === 'connectgui') { status = 'Connecting'; add(o.open || [ONCE]); }
+      if (cmd === 'disconnect') { if (status !== 'Idle') add(['User cancelled the connection']); status = 'Idle'; }
+      return '';
+    },
+    messages: () => ({ close() {}, async send(cmd, a) {
+      if (cmd === 'outlook') { sent.push(`outlook:${a.start}`); return o.outlook ? o.outlook.length > 1 ? o.outlook.shift() : o.outlook[0] : 'hazir'; }
+      if (cmd === 'mail') assert.ok(Math.abs(a.after - Date.now()) < 60000);
+      return cmd === 'sms' ? o.sms || [] : cmd === 'mail' ? o.mail || [] : [];
+    } }),
+    window: () => ({ close() {}, async send(cmd, a) {
+      if (['connect', 'answer', 'trust'].includes(cmd)) sent.push(cmd);
+      if (cmd === 'fill') { view.User = a.user; view.PassLength = a.pass.length; }
+      if (cmd === 'trust') view.Changed = '';
+      if (cmd === 'connect') assert.deepEqual(a, { site: '1.1.1.1', user: 'a', length: 6 });
+      if (cmd === (o.logAfter || 'connect') && o.log) { status = 'Idle'; add(o.log); }
+      if (cmd === 'cancel') { view.Open = false; if (view.Changed) { view.Changed = ''; status = 'Idle'; } }
+      if (cmd === 'read') return { ...view, ...(sent.includes('connect') && o.after ? o.after(sent) : {}) };
+      return true;
+    } }),
+  });
+  return sent;
+}
+async function cpProfile(password = 'sifre1', more = {}) {
+  fs.rmSync(path.join(T, 'vpn-durum'), { recursive: true, force: true });
+  w('cfg/vpn/vpn.json', { satis: { type: 'checkpoint', site: '1.1.1.1', user: 'a', otp: 'sms', otp_sender: 'SATICI', passwordEnc: await c.protect(password), sap_systems: [], ...more }, gp: { type: 'globalprotect', site: 'x' } });
+}
+const DENIED = ['IKE connection failed, error code=-1000. Reason: Access denied - wrong user name or password ', 'Failed to connect (1)'];
+
+test('checkpoint: durum ve gunluk okuma', () => {
+  assert.deepEqual(cp.sites(INFO('Connected')), [{ site: '1.1.1.1', status: 'Connected' }, { site: 'vpn.baska.com', status: 'Idle' }]);
+  const now = new Date(2026, 11, 14, 14, 0, 30), l = s => `[14 Dec 14:00:00] Starting new connection (1)\n[14 Dec 14:00:09] ${s}\n`;
+  assert.deepEqual([cp.sinceLogin(l('Failed to connect (1)'), now), cp.sinceLogin(l('Connection was successfully established (1)'), now), cp.sinceLogin('', now)], [30000, Infinity, Infinity]);
+  assert.equal(cp.sinceLogin('[31 Dec 23:59:30] Starting new connection (1)\n', new Date(2027, 0, 1, 0, 0, 0)), 30000);
+  assert.match(cp.reasonText('x Reason: Negotiation with site failed.\n'), /Negotiation with site failed$/);
+});
+
+test('checkpoint: giris, kod ve kendi kendine yeniden girmeyi onleme', async () => {
+  await cpProfile();
+  const code = s => ({ Login: false, Code: !s.includes('answer'), Text: 'Site: | Please enter SMS OTP: | Response:' }), never = { onCode: () => new Promise(() => {}) };
+  let sent = fakeCp({ after: code, sms: [{ sender: 'SATICI', text: '222222' }], logAfter: 'answer', log: ['Connection was successfully established (1)'] });
+  assert.deepEqual([(await cp.connect('satis', never)).ok, sent], [true, ['connectgui', 'connect', 'answer']]);
+  // Kod gelmezse ya da baglanti koparsa planli yeniden deneme iptal edilir, kilit konmaz.
+  sent = fakeCp({ after: code });
+  let a = await cp.connect('satis', never);
+  assert.deepEqual([a.reason, sent, r('vpn-durum/vpn-durum.json').attempts], ['timeout', ['connectgui', 'connect', 'disconnect'], {}]);
+  sent = fakeCp({ log: ['Failed to connect (1)', 'Always connect scheduled to start in 60 seconds'] });
+  a = await cp.connect('satis');
+  assert.deepEqual([a.reason, sent, r('vpn-durum/vpn-durum.json').attempts], ['unreachable', ['connectgui', 'connect', 'connectgui', 'disconnect'], {}]);
+  // Yanlis sifrede program zaten susar, yeniden dokunulmaz.
+  sent = fakeCp({ log: DENIED });
+  assert.deepEqual([(await cp.connect('satis')).reason, (await cp.connect('satis')).reason, sent], ['refused', 'locked', ['connectgui', 'connect']]);
+  // Kod e-postayla gelecekse kapali Outlook giristen once acilir.
+  await cpProfile('sifre1', { otp: 'mail', otp_sender: 'vpn@x.com' });
+  sent = fakeCp({ after: code, outlook: ['aciliyor', 'aciliyor', 'hazir'], mail: [{ sender: 'vpn@x.com', text: 'Token code: 444444' }], logAfter: 'answer', log: ['Connection was successfully established (1)'] });
+  assert.deepEqual([(await cp.connect('satis', never)).ok, sent], [true, ['outlook:true', 'outlook:true', 'outlook:false', 'connectgui', 'connect', 'answer']]);
+});
+
+test('checkpoint: supheli durumda giris yapilmaz, onceki giristen sonra beklenir', async () => {
+  for (const [o, reason, want] of [[{ status: 'Connected' }, undefined, []], [{ changed: 'ABC DEF' }, 'cert', ['connectgui']], [{ open: ['Failed to connect (1)'] }, 'unreachable', ['connectgui', 'disconnect']], [{ open: [] }, 'window', ['connectgui', 'disconnect']]]) {
+    await cpProfile();
+    const sent = fakeCp(o), x = await cp.connect('satis');
+    assert.deepEqual([x.reason, x.sent, sent], [reason, reason && false, want]);
+  }
+  await cpProfile('sif"re');
+  assert.equal((await cp.connect('satis')).reason, 'letters');
+  await cpProfile();
+  const steps = [];
+  fakeCp({ old: `${stamp()} Starting new connection (1)\n${stamp()} Failed to connect (1)\n`, log: ['Connection was successfully established (1)'] });
+  assert.ok((await cp.connect('satis', { onStep: s => steps.push(s) })).ok && steps.some(s => /bekleniyor/.test(s) && /SMS/.test(s)));
+  const sent = fakeCp({ changed: 'ABC DEF', log: ['Connection was successfully established (1)'] });
+  assert.deepEqual([(await cp.connect('satis', { acceptCert: true })).ok, sent], [true, ['connectgui', 'trust', 'connect']]);
+  assert.equal((await require('./vpn.js').connect('gp')).reason, 'type');
+});

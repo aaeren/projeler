@@ -1,19 +1,140 @@
 # Projeler
 
-SAP sistemlerini ve VPN profillerini tek pencerede toplayan küçük bir Windows uygulaması. SAP GUI'yi tek tıkla açar, VPN'e bağlanır.
+SAP sistemlerini ve VPN profillerini tek pencerede toplayan küçük bir Windows uygulaması. SAP GUI'yi tek tıkla açar, VPN'e bağlanır. İki biçimde kullanılır: tek başına `Projeler.exe` ya da VS Code paneli. İkisi aynı koddan çıkar.
 
 ## İndirme
 
-[Releases](../../releases/latest) sayfasından `Projeler.exe` dosyasını indirin. Tek dosyadır, kurulum gerekmez.
+[Releases](../../releases/latest) sayfasından `Projeler.exe` dosyasını indirip çift tıklayın, kurulum gerekmez. Uygulama imzasız olduğu için Windows uyarı gösterebilir: **Daha fazla bilgi → Yine de çalıştır**. Akıllı Uygulama Denetimi açık bilgisayarda çalışmaz.
 
-## İlk açılış
+Hazır exe'yi çalıştırmak istemeyen kendisi derleyebilir.
 
-1. `Projeler.exe` dosyasına çift tıklayın.
-2. Uygulama imzasız olduğu için Windows uyarı gösterebilir: **Daha fazla bilgi → Yine de çalıştır**.
-3. Bir an siyah bir pencere görünüp kapanır, ardından uygulama kendi penceresinde açılır.
+## Kaynaktan derleme
 
-Windows'ta **Akıllı Uygulama Denetimi** açıksa uygulama çalışmaz.
+Windows'ta Node.js x64 ile (yayındaki exe 24.16.0 ile derlendi, başka sürümle denenmedi):
 
-## Bilgileriniz nerede durur?
+```
+git clone https://github.com/aaeren/projeler.git
+cd projeler/exe
+npm install
+cd ..
+node exe/derle.js
+```
 
-SAP sistemleri ve VPN profilleri kendi bilgisayarınızda, kullanıcı klasörünüzün altındaki `.sap-mcp` klasöründe saklanır.
+Sonuç `dist\Projeler.exe`. Derlemeden, doğrudan kaynaktan çalıştırmak için `node exe/baslat.js` yeter. Derlenen dosya yayındakiyle bayt bayt aynı çıkmaz, çünkü exe derleme klasörünün yolunu içerir.
+
+## Neye erişir
+
+| Konu | Ne yapar | Nerede |
+|---|---|---|
+| Ağ | Kayıtlı SAP sunucularına ulaşılıyor mu diye bakar, FortiClient girişinden önce VPN sunucusunun sertifikasını okur. Panel 127.0.0.1'de, rastgele portta ve anahtarla çalışır. Telemetri ve otomatik güncelleme yoktur. | `cekirdek.js`, `forti.ps1`, `exe/uygulama.js` |
+| SAP şifreleri | `~/.sap-mcp/systems.json` içinde **düz metin** durur, çünkü aynı dosyayı MCP sunucusu da okur. Şifreyi dosyaya yazmamak için `env:DEGISKEN_ADI` girilebilir. SAP GUI'ye komut satırından verilir. | `cekirdek.js` |
+| VPN şifreleri | Windows DPAPI ile şifreli, yalnızca aynı Windows hesabı açabilir. | `cekirdek.js` |
+| SMS kodu | Windows bildirim veritabanından, yalnızca Telefon Bağlantısı'nın mesaj bildirimlerini okur. Bağlanma sırasında. | `forti.ps1` |
+| E-posta kodu | Klasik Outlook'un gelen kutusundaki yeni mailleri okur. Bağlanma sırasında. | `forti.ps1` |
+| Çalıştırdıkları | SAP GUI, FortiClient, Check Point, Outlook, Edge ya da Chrome, VS Code ve PowerShell (`-ExecutionPolicy Bypass`, yalnızca bu depodaki betikler). | `cekirdek.js`, `vpn-ortak.js` |
+
+## VS Code paneli
+
+VS Code içinde klasör, SAP GUI ve VPN paneli. `Ctrl+Alt+P` ile ya da sol alttaki **Projeler** düğmesiyle açılır; klasörsüz açılan pencerede ve `projects` klasörünün kendi penceresinde kendiliğinden gelir. Masaüstündeki **Projeler** simgesi bu pencereyi açar.
+
+- Sol ikon çubuğundaki **Projeler** simgesi aynı klasörleri yan listede gösterir: tıklayınca açılır, yanındaki düğme SAP GUI'yi açar, sağ tıkta diğer seçenekler var.
+- Klasörler diskten okunur: `projects/musteri`, `urun`, `kisisel` ve kökteki diğerleri.
+- SAP sistemleri `~/.sap-mcp/systems.json` dosyasındadır, MCP sunucusu da aynı dosyayı okur. `gui` alanı (isteğe bağlı) SAP Logon kaydının adıdır; boşsa adrese göre bulunur.
+- VPN profilleri `~/.sap-mcp/vpn/vpn.json` dosyasındadır. `passwordEnc` alanını yalnızca aynı Windows hesabı açabilir. PowerShell'de okumak için: `ConvertTo-SecureString $profil.passwordEnc`.
+- Her kayıttan önce `~/.sap-mcp/backup` içine yedek alınır, son 10 yedek tutulur.
+- FortiClient ve Check Point profillerinde **Bağlan** düğmesi girişi kendisi yapar (aşağıda). GlobalProtect'te düğme yalnızca programı açar.
+
+## Otomatik bağlanma
+
+Profilin kullanıcısı ve şifresi panelde kayıtlıysa **Bağlan** VPN programını açar, bağlantıyı seçer, giriş yapar. Kod gerekiyorsa VS Code'un üst kısmında sorar. SAP GUI düğmesi de VPN kapalıysa bağlanıp açmayı önerir.
+
+Kod SMS ya da e-postayla geliyorsa kendiliğinden okunur, kutuya elle yazmak da mümkündür:
+
+- SMS: telefon Windows'taki **Telefon Bağlantısı** uygulamasına bağlı ve mesaj bildirimleri açıkken, gelen bildirimden. Paneldeki "Telefon açık" bununla ilgili değildir, o Claude'un telefon bağlantısıdır.
+- E-posta: klasik Outlook'un gelen kutusundan. Profilde kod "E-posta" seçiliyse ve Outlook kapalıysa bağlanmadan önce simge durumunda açılır (en çok 60 saniye beklenir) ve açık kalır. Açılamazsa bağlanma yine sürer, kod elle girilir. Outlook açılırken eşitlenen eski mailler kod sayılmaz: yalnızca bağlanma başladıktan sonra gelenlere bakılır (sunucu saati için 30 saniye pay).
+- Yalnızca Connect'ten sonra gelen mesajlara bakılır, içerik hiçbir yere yazılmaz. Başarılı girişten sonra kodu gönderen kaydedilir ve bir daha yalnızca ondan gelen kabul edilir. Emin olunmayan mesaj kullanılmaz.
+- Profildeki "Girişte kod istiyor mu?" seçimi nereye bakılacağını belirler. "Hayır" seçiliyken sunucu yine de kod sorarsa ikisine de bakılır, "Uygulama"da hiçbirine bakılmaz.
+
+Müşteri hesabı kilitlenmesin diye:
+
+- Bir basışta şifre ve kod en fazla birer kez gider, kendiliğinden tekrar yoktur.
+- Deneme başarısız olursa aynı şifreyle yeniden denemeden önce sorar. Yeni şifre kaydedilince bu kilit kalkar.
+- Seçili bağlantı, kullanıcı adı ve şifre uzunluğu ekrandan doğrulanmadan Connect'e basılmaz.
+- FortiClient: sunucunun sertifikası ilk bağlantıda kaydedilir, programın sertifika uyarısı buna göre kendiliğinden onaylanır. Sertifika değişir ve yenisi doğrulanamazsa şifre gönderilmez, sorulur.
+- FortiClient: şifrede ğ, ş, ı, € gibi harf varsa gönderilmez, çünkü program otomatik girişte bunları bozuyor.
+
+Kayıtlar `%LOCALAPPDATA%\Projeler\vpn-durum.json` dosyasında: sertifikalar, kodu gönderenler ve başarısız son denemeler. Şifre burada yoktur.
+
+### Check Point'in huyları
+
+Hepsi gerçek programla, sahte sunucuya karşı görüldü. Kurallar bunlardan çıkıyor:
+
+- Kod 70 saniyede girilmezse ya da bağlantı koparsa program her 60 saniyede bir **kendisi yeniden girer**, her giriş yeni SMS demektir. Bu yüzden kod 60 saniyede gelmezse vazgeçilir ve başarısız her denemeden sonra programın planladığı giriş iptal edilir.
+- Yanlış koddan sonra şifreyi 2 dakika saklar ve pencere açılır açılmaz onunla girer. Bu da temizlenir.
+- Boştayken `trac disconnect` bunları durdurmaz. Durduran tek şey, bağlanırken verilen iptaldir: `trac connectgui` ve hemen ardından `trac disconnect`.
+- Son 90 saniyede başarısız bir giriş varsa (elle yapılan dahil) önceki SMS karışmasın diye beklenir.
+- Şifreyi ilk çift tırnakta (`"`) kesip gönderir, böyle şifre gönderilmez.
+- Sunucunun kimliği değişirse program şifreden önce sorar. Şifre gönderilmez, yeni parmak izi gösterilip onay istenir.
+
+Sonuç pencereden değil, programın `helpdesk.log` dosyasından okunur.
+
+### Müşteriye dokunmadan denemek
+
+`node deneme/checkpoint-dene.js` gerçek Check Point programını sahte sunucuya bağlar, 127.0.0.1 bağlantısını kendisi ekleyip siler (VPN bağlıyken başlamaz, 15 dakika sürer). Sahte sunucuda bağlantı gerçekten kurulur.
+
+FortiClient için: FortiClient'ta 127.0.0.1:10443 adresli **TEST** bağlantısı varken `node deneme/forti-dene.js`. Sahte sunucuyu kendisi açıp kapatır, sunucuya kaç giriş gittiğini sayar. Sahte sunucuda tünel kurulmaz, "bağlandı" satırı günlüğün bir kopyasına yazılarak denenir.
+
+## Telefon
+
+`projects` penceresi açılınca arka planda `claude remote-control` başlar; telefondaki Claude uygulamasından verilen iş bu bilgisayarda, `projects` klasöründe yapılır.
+
+- Claude ilk seferde bir kez onay ister. Paneldeki **Telefonu bağla** düğmesi terminali açar, `y` yazılır.
+- Telefonda ve VS Code'da aynı Claude hesabı açık olmalı. VS Code'da hesap değişirse bağlantı da yeni hesaba geçer.
+- VS Code kapansa da sürer, bilgisayar kapanınca ya da uyuyunca kesilir. Bilgisayar yeniden açıldığında Windows oturumu açılınca kendiliğinden başlar, VS Code'u açmak gerekmez. Kilit ekranında henüz başlamaz.
+- Oturum açılışındaki başlatmayı `giris.ps1` kurar (Başlangıç klasöründe **Projeler telefon** kısayolu). İstenmezse Görev Yöneticisi > Başlangıç uygulamaları'ndan kapatılır.
+- Kapatmak için paneldeki **Telefon açık** düğmesi. Kapatılınca yeniden açılana kadar kapalı kalır, oturum açılışında da başlamaz.
+- Durum ve günlük: `%LOCALAPPDATA%\Projeler`.
+
+## Exe (VS Code olmadan)
+
+`dist\Projeler.exe` aynı paneli VS Code olmadan açar. Tek dosyadır, içinde Node gömülüdür: başka bir şey kurmak gerekmez.
+
+- Kayıtlar panelle aynı yerde: SAP sistemleri `~/.sap-mcp/systems.json`, VPN profilleri `~/.sap-mcp/vpn/vpn.json`, durum ve günlük `%LOCALAPPDATA%\Projeler`. Aynı bilgisayarda VS Code paneli, exe ve Claude (MCP) aynı bilgiyi görür.
+- Çift tıklayınca bir an siyah pencere görünüp kapanır, panel Edge'in uygulama penceresinde açılır (Edge yoksa Chrome, o da yoksa varsayılan tarayıcı). Pencere kapanınca exe de kapanır. İkinci kez tıklamak yeni pencere açar, ikinci bir kopya başlatmaz.
+- VPN ilerlemesi, kod ve onay soruları panelin içinde çıkar. Kurallar VS Code'dakiyle aynı (aynı sürücüler çalışır).
+- Klasörler sekmesi `~/projects` altındaki `musteri`, `urun`, `kisisel` yapısını gösterir. Bu klasör yoksa Klasörler sekmesi hiç görünmez, exe SAP sistemleri sekmesiyle açılır. Başka yer için `SAP_PANEL_KOK` ortam değişkeni. Klasör VS Code kuruluysa onda, değilse Dosya Gezgini'nde açılır.
+- Telefon bağlantısı exe'de yok (Claude'a bağlı, yalnızca VS Code panelinde).
+- Exe imzasız: ilk açılışta Windows SmartScreen "Daha fazla bilgi → Yine de çalıştır" ister. Akıllı Uygulama Denetimi açık bilgisayarda hiç çalışmaz.
+- Exe dosyaları ilk açılışta `%LOCALAPPDATA%\Projeler\uygulama\<sürüm>` altına açar, PowerShell sürücüleri oradan çalışır.
+
+Derlemek: bir kez `cd exe && npm install`, sonra kök klasörde `node exe/derle.js` (`dist\Projeler.exe`, ~88 MB). Derleme exe'nin yapısını kendisi denetler (gömülü uygulama, PE başlığı, relocation tablosu). Simge postject'ten sonra değiştirilmeli; ters sırada exe açılmıyor.
+
+Denemek (gerçek ayarlara ve VPN'e dokunmaz):
+
+- `node exe/dene.js`: görünmez Edge'de panel, kayıt, sahte VPN ile kod / kilit / yeniden deneme akışı, tek kopya ve pencere kapanınca kapanma.
+- `node exe/dene-sea.js`: exe'nin açılış akışı (`node:sea` taklidiyle dosyaların açılması ve oradan çalışması).
+- `node exe/baslat.js`: exe'nin aynısı, kaynak klasörden.
+
+## Dosyalar
+
+| Dosya | İş |
+|---|---|
+| `cekirdek.js` | Ortak çekirdek: dosyalar, SAP GUI, VPN |
+| `eklenti.js`, `panel/` | VS Code paneli |
+| `vpn.js` | Profilin programına göre doğru sürücüyü seçer |
+| `forti.js`, `checkpoint.js` | Bağlanma: kurallar ve kararlar |
+| `vpn-ortak.js` | İkisinin ortak parçaları: deneme kaydı, kilit, SMS ve e-posta kodu |
+| `forti.ps1`, `checkpoint.ps1` | Programın penceresini okuyup kullanan sürücüler |
+| `deneme/` | Sahte sunucular ve senaryolar, pakete girmez |
+| `liste.js` | Sol ikon çubuğundaki liste |
+| `telefon.js` | `claude remote-control`'ü arka planda açık tutan bekçi |
+| `sap.js` | Aynı işlerin komut satırı hali, Claude bunu kullanır |
+| `exe/uygulama.js` | Exe kipi: yerel sunucu, Edge uygulama penceresi, VS Code'un soru pencereleri yerine panel içi kutular |
+| `exe/baslat.js` | Exe'nin giriş noktası: gömülü dosyaları açar, uygulamayı başlatır |
+| `exe/derle.js` | `dist\Projeler.exe`'yi üretir ve denetler |
+| `exe/dene.js`, `exe/dene-sea.js` | Exe kipinin denemeleri |
+| `test.js` | `node --test test.js` |
+| `kur.cmd` | Paketler ve VS Code'a kurar. Kod değişince yeniden çalıştır, sonra pencereleri yenile. |
+| `masaustu.ps1` | Masaüstü simgesini koyar |
+| `giris.ps1` | Telefon bağlantısını Windows oturum açılışına ekler |
+| `simge.ps1` | Simge dosyalarını çizer |

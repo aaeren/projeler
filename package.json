@@ -1,0 +1,49 @@
+{
+  "name": "projeler",
+  "displayName": "Projeler",
+  "description": "Klasör, SAP GUI ve VPN paneli",
+  "version": "1.5.0",
+  "publisher": "yerel",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "extensionKind": ["ui"],
+  "icon": "simge.png",
+  "main": "./eklenti.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true }, "virtualWorkspaces": true },
+  "files": ["eklenti.js", "cekirdek.js", "vpn.js", "vpn-ortak.js", "forti.js", "forti.ps1", "checkpoint.js", "checkpoint.ps1", "telefon.js", "liste.js", "panel/**", "simge.png", "simge.svg"],
+  "contributes": {
+    "commands": [
+      { "command": "projeler.ac", "title": "Projeler: Paneli aç", "icon": "$(dashboard)" },
+      { "command": "projeler.klasorAc", "title": "Aç" },
+      { "command": "projeler.klasorBurada", "title": "Bu pencerede aç" },
+      { "command": "projeler.klasorGoster", "title": "Dosya Gezgini'nde göster" },
+      { "command": "projeler.klasorGui", "title": "SAP GUI aç", "icon": "$(vm)" }
+    ],
+    "viewsContainers": { "activitybar": [{ "id": "projeler", "title": "Projeler", "icon": "simge.svg" }] },
+    "views": { "projeler": [{ "id": "projeler.liste", "name": "Projeler", "icon": "simge.svg" }] },
+    "menus": {
+      "view/title": [{ "command": "projeler.ac", "when": "view == projeler.liste", "group": "navigation" }],
+      "view/item/context": [
+        { "command": "projeler.klasorGui", "when": "view == projeler.liste && viewItem == sap", "group": "inline" },
+        { "command": "projeler.klasorAc", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)$/", "group": "1_ac@1" },
+        { "command": "projeler.klasorBurada", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)$/", "group": "1_ac@2" },
+        { "command": "projeler.klasorGui", "when": "view == projeler.liste && viewItem == sap", "group": "2_sap" },
+        { "command": "projeler.klasorGoster", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)$/", "group": "3_dosya" }
+      ],
+      "commandPalette": [
+        { "command": "projeler.klasorAc", "when": "false" }, { "command": "projeler.klasorBurada", "when": "false" },
+        { "command": "projeler.klasorGoster", "when": "false" }, { "command": "projeler.klasorGui", "when": "false" }
+      ]
+    },
+    "keybindings": [{ "command": "projeler.ac", "key": "ctrl+alt+p" }],
+    "configuration": {
+      "title": "Projeler",
+      "properties": {
+        "projeler.kok": { "type": "string", "default": "", "description": "musteri, urun ve kisisel klasörlerinin durduğu yer. Boşsa kullanıcı klasöründeki projects." },
+        "projeler.bosPenceredeAc": { "type": "boolean", "default": true, "description": "Klasörsüz açılan VS Code penceresinde panel kendiliğinden gelsin." }
+      }
+    }
+  }
+}
