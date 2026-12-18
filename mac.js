@@ -126,7 +126,7 @@ function guessEntry(url) {
   let u;
   try { u = new URL(url); } catch { return null; }
   const m = u.port.match(/^(?:443|80)(\d\d)$/);
-  return m ? { name: `${u.hostname}:32${m[1]}`, sid: '', server: `${u.hostname}:32${m[1]}`, router: false, type: 'SAPGUI', guessed: true } : null;
+  return m ? { name: 'adrese göre', sid: '', server: `${u.hostname}:32${m[1]}`, router: false, type: 'SAPGUI', guessed: true } : null;
 }
 
 /** Kaydin SAP GUI for Java baglanti dizgisi: [router]/H/sunucu/S/32NN ya da [router]/M/mesaj sunucusu/S/port/G/grup. */
