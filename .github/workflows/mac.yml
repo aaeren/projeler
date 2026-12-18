@@ -22,19 +22,30 @@ jobs:
         with:
           node-version: 18
       - name: Testler (Node 18)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
         run: node --test test.js
       - uses: actions/setup-node@v5
+        if: ${{ !cancelled() }}
         with:
           node-version: 24
       - name: Testler (Node 24)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
         run: node --test test.js
       - name: Panel (görünmez Chrome)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
         run: node exe/dene.js
       - name: Pano
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
         run: |
           node -e "require('./mac.js').copy('Şifre ğüı€ 1')"
           test "$(LC_CTYPE=UTF-8 pbpaste)" = 'Şifre ğüı€ 1'
       - name: Çift tıklama (gerçek pencere)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
         run: bash exe/dene-mac.sh
       - uses: actions/upload-artifact@v4
         if: always()

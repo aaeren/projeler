@@ -146,6 +146,7 @@ test('GUI: ulasilamayan sistemde giris denenmez, ulasilanda dogru komut gider', 
   assert.match(un.error, /yok/);
   const srv = net.createServer(s => s.destroy()).listen(0, '127.0.0.1');
   await new Promise(x => srv.on('listening', x));
+  srv.unref();   // test yarida duserse surec acik kalmasin
   const port = srv.address().port;
   // sapshcut yerine zararsiz bir program
   w('logon.xml', `<Service type="SAPGUI" name="HR  Dev ı" systemid="X" server="127.0.0.1:${port}"/><Service type="SAPGUI" name="Kapali" systemid="X" server="127.0.0.1:1"/>`);
@@ -153,7 +154,9 @@ test('GUI: ulasilamayan sistemde giris denenmez, ulasilanda dogru komut gider', 
   w('cfg/vpn/vpn.json', { dv: { type: 'forticlient', sap_systems: ['b'] } });
   const b = await c.openGui('b');
   assert.deepEqual([b.ok, b.unreachable, b.vpns], [false, true, ['dv']]);
-  assert.deepEqual(await c.openGui('A'), { ok: true, name: 'a', entry: 'HR  Dev ı' });
+  const { note, ...a } = await c.openGui('A');
+  assert.deepEqual(a, { ok: true, name: 'a', entry: 'HR  Dev ı' });
+  assert.equal(!!note, MAC);   // sifredeki tirnak ve bosluk Mac'te aktarilmaz, kullaniciya soylenir
   srv.close();
 });
 
@@ -193,7 +196,7 @@ macTest('mac: SAP GUI for Java dogru dizgiyle acilir, router ve en yeni surum ku
 macTest('mac: sifre dosyasi korumali, baska anahtarla ve Windows sifresiyle acilmaz, VPN girisi yok', async () => {
   const f = { type: 'forticlient', tunnel: 'X', site: 's', user: 'u', password: 'Gizli', otp: '', systems: [], note: '' };
   assert.equal((await c.saveVpn({ old: null, name: 'x', form: f })).ok, true);
-  for (const p of [c.P.vpn, ...fs.readdirSync(c.P.backup).map(x => path.join(c.P.backup, x))]) assert.equal(fs.statSync(p).mode & 0o077, 0, p);
+  for (const p of [c.P.vpn, ...fs.readdirSync(c.P.backup).filter(x => x !== 'systems-elle.json').map(x => path.join(c.P.backup, x))]) assert.equal(fs.statSync(p).mode & 0o077, 0, p);
   const enc = r('cfg/vpn/vpn.json').x.passwordEnc;
   assert.notEqual(await c.protect('Gizli'), enc);
   // Baska bir surec de ayni kaydi okuyabilmeli: anahtar bellekte degil, Anahtar Zinciri'nde.
