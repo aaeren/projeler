@@ -35,7 +35,29 @@
     el.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false));
     return el;
   }
-  const icon = g => h('span', { class: 'icon', 'aria-hidden': 'true' }, g);
+  // Windows'ta simgeler sistemin yazi tipinden gelir. Mac'te o yazi tipi yok, ayni isaretler cizilir (16x16, cizgi).
+  const MAC = !!(APP && APP.mac);
+  const DRAWN = {
+    e716: 'M6 7.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6M1.8 13.2c0-2.3 1.9-3.9 4.2-3.9s4.2 1.6 4.2 3.9M10.6 7.2a2 2 0 1 0-.6-3.9M11.6 9.4c1.6.3 2.7 1.6 2.7 3.4',
+    e7b8: 'M8 1.8 13.8 4.8v6.4L8 14.2 2.2 11.2V4.8zM2.2 4.8 8 7.8l5.8-3M8 7.8v6.4',
+    e80f: 'M2 7.6 8 2.4l6 5.2M3.6 6.4v7.2h3.2V9.8h2.4v3.8h3.2V6.4',
+    e90f: 'M10.9 2.3a3.6 3.6 0 0 0-4.5 4.6L2.1 11.2a1.8 1.8 0 0 0 2.6 2.6l4.3-4.3a3.6 3.6 0 0 0 4.6-4.5l-2.2 2.2-2.1-.6-.6-2.1z',
+    e721: 'M6.8 11.2a4.4 4.4 0 1 0 0-8.8 4.4 4.4 0 0 0 0 8.8M10 10l4 4',
+    e712: 'M3 8h.01M8 8h.01M13 8h.01',
+    e8c8: 'M5.6 5.6h7.8v7.8H5.6zM10.4 5.6v-3H2.6v7.8h3',
+    e7b3: 'M1.4 8S3.8 3.6 8 3.6 14.6 8 14.6 8 12.2 12.4 8 12.4 1.4 8 1.4 8M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4',
+    ed1a: 'M1.4 8S3.8 3.6 8 3.6 14.6 8 14.6 8 12.2 12.4 8 12.4 1.4 8 1.4 8M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4M2.6 13.4 13.4 2.6',
+  };
+  function drawn(g) {
+    const code = g && g.codePointAt(0).toString(16), NS = 'http://www.w3.org/2000/svg';
+    if (!DRAWN[code]) return g;
+    const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 16 16', width: 15, height: 15, fill: 'none', stroke: 'currentColor', 'stroke-width': code === 'e712' ? 2 : 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, v);
+    p.setAttribute('d', DRAWN[code]);
+    s.append(p);
+    return s;
+  }
+  const icon = g => h('span', { class: 'icon', 'aria-hidden': 'true' }, MAC ? drawn(g) : g);
   const fold = s => String(s || '').replace(/[İIı]/g, 'i').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const match = (q, ...f) => { const all = fold(f.join(' ')); return fold(q).split(/\s+/).every(w => all.includes(w)); };
   const typeLabel = t => (TYPES.find(x => x[0] === t) || [t, t])[1];
@@ -149,6 +171,7 @@
   async function openGui(name) {
     toast(`${name} için SAP GUI açılıyor`);
     const r = await attempt(() => call('gui', { name }));
+    if (r && r.ok && r.note) await ask('SAP GUI açıldı', r.note, [['Tamam', 'primary', true]]);
     if (!r || r.ok) return;
     const vpns = vpnFor(name);
     const types = [...new Set(vpns.filter(v => !canConnect(v)).map(v => v.type))];
@@ -159,8 +182,8 @@
     if (t && t.vpn && await connectVpn(t.vpn)) openGui(name);
   }
 
-  /** Otomatik giris yapilabilen programlar. */
-  const auto = type => ['forticlient', 'checkpoint'].includes(type);
+  /** Otomatik giris yapilabilen programlar. Mac'te yok. */
+  const auto = type => !MAC && ['forticlient', 'checkpoint'].includes(type);
   const canConnect = v => auto(v.type) && v.hasPassword && !!v.user;
   /** Ilerleme, kod ve onay sorulari VS Code'un kendi pencerelerinde; exe kipinde onUi ile bu sayfada. */
   async function connectVpn(name) {
@@ -252,7 +275,7 @@
         const options = () => [
           [APP && !APP.code ? 'Aç' : 'VS Code\'da aç', () => openFolder(f)],
           ...(f.system && known ? [['SAP GUI aç', () => openGui(f.system.toLowerCase())]] : []),
-          ['Dosya Gezgini\'nde göster', () => attempt(() => call('explorer', { path: f.path }))],
+          [MAC ? 'Finder\'da göster' : 'Dosya Gezgini\'nde göster', () => attempt(() => call('explorer', { path: f.path }))],
           ...(f.system ? [['SAP sistemini değiştir', () => changeSystem(f)]] : [])];
         return h('div', { class: `row${f.path === selected ? ' sel' : ''}`, oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, options()); } },
           h('button', { class: 'main', title: f.path, 'aria-label': f.label, onclick: () => openFolder(f) },
@@ -500,7 +523,7 @@
     }
     drawInfo() {
       const on = this.form.systems.filter(s => reach[s]);
-      return h('p', { class: 'info' }, ...(on.length ? [h('b', {}, 'Bağlı görünüyor'), `  ·  ${on.join(', ')} sistemine ulaşılıyor`] : ['Şifreyi yalnızca senin Windows hesabın açabilir, dosyada şifreli durur.']));
+      return h('p', { class: 'info' }, ...(on.length ? [h('b', {}, 'Bağlı görünüyor'), `  ·  ${on.join(', ')} sistemine ulaşılıyor`] : [MAC ? 'Şifre dosyada şifreli durur, anahtarı bu Mac\'in Anahtar Zinciri\'ndedir. Bağlantıyı VPN programından kurarsın.' : 'Şifreyi yalnızca senin Windows hesabın açabilir, dosyada şifreli durur.']));
     }
     drawDetail() {
       const f = this.form, all = [...new Set([...S.systems.map(s => s.name), ...f.systems])];
@@ -550,8 +573,9 @@
   window.addEventListener('keydown', e => {
     if (document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape') { if (document.querySelector('.menu')) closeMenu(); else if (searchBox.value) { searchBox.value = ''; selected = null; draw(); searchBox.focus(); } return; }
-    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 's' && tab !== 'folders') { e.preventDefault(); if (pages[tab].dirty()) pages[tab].save(); return; }
-    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); searchBox.focus(); searchBox.select(); return; }
+    const cmd = MAC ? e.metaKey : e.ctrlKey;
+    if (cmd && !e.altKey && e.key.toLowerCase() === 's' && tab !== 'folders') { e.preventDefault(); if (pages[tab].dirty()) pages[tab].save(); return; }
+    if (cmd && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); searchBox.focus(); searchBox.select(); return; }
     if (tab !== 'folders' || !S || e.ctrlKey || e.altKey || e.metaKey || document.querySelector('.menu')) return;
 
     const inSearch = document.activeElement === searchBox;

@@ -1,6 +1,6 @@
 // Projeler.exe'nin giris noktasi (Node "single executable application", exe/derle.js uretir).
 // Exe'nin icindeki dosyalari %LOCALAPPDATA%\Projeler\uygulama\<surum> altina acar ve oradan calistirir:
-// PowerShell betikleri diskte olmali. Kaynak klasorden de calisir: node exe/baslat.js
+// PowerShell betikleri diskte olmali. Kaynak klasorden de calisir: node exe/baslat.js (Mac'te Projeler.command bunu yapar)
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -27,6 +27,7 @@ function unpack() {
 const load = inSea ? require('node:module').createRequire(path.join(unpack(), 'exe', 'baslat.js')) : require;
 const flags = process.argv.slice(1).filter(a => a.startsWith('--'));
 load('./uygulama.js').main(flags, inSea ? [] : [__filename]).catch(e => {
-  try { fs.appendFileSync(path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Projeler', 'uygulama.log'), `${new Date().toISOString()} baslamadi ${e.stack}\n`); } catch { /* yok */ }
+  const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : process.env.LOCALAPPDATA || os.tmpdir();
+  try { fs.mkdirSync(path.join(base, 'Projeler'), { recursive: true }); fs.appendFileSync(path.join(base, 'Projeler', 'uygulama.log'), `${new Date().toISOString()} baslamadi ${e.stack}\n`); } catch { /* yok */ }
   process.exitCode = 1;
 });

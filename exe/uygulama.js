@@ -8,9 +8,11 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const c = require('../cekirdek.js');
+const mac = require('../mac.js');
 
+const { MAC } = mac;
 const ROOT = path.join(__dirname, '..');
-const DIR = process.env.PROJELER_UYGULAMA_DIR || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Projeler');
+const DIR = process.env.PROJELER_UYGULAMA_DIR || (MAC ? mac.dataDir() : path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Projeler'));
 const LOCK = path.join(DIR, 'uygulama.json');
 const LOG = path.join(DIR, 'uygulama.log');
 const IDLE = Number(process.env.PROJELER_UYGULAMA_BOS) || 15000;   // son pencere kapandiktan sonra bekleme
@@ -29,14 +31,15 @@ function log(...a) {
 const sameToken = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const firstFile = list => list.find(p => p && fs.existsSync(p)) || null;
 
-/** Uygulama penceresi icin Edge, yoksa Chrome. */
+/** Uygulama penceresi icin Edge, yoksa Chrome (Mac'te once Chrome). */
 function browser() {
+  if (MAC) return mac.browser();
   const bases = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
   return firstFile(['Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe'].flatMap(rel => bases.map(b => path.join(b, rel))));
 }
 
 // PROJELER_VSCODE: denemede VS Code'suz bilgisayar ('' = yok).
-const vscode = () => ('PROJELER_VSCODE' in process.env ? process.env.PROJELER_VSCODE || null : firstFile([
+const vscode = () => ('PROJELER_VSCODE' in process.env ? process.env.PROJELER_VSCODE || null : MAC ? mac.vscode() : firstFile([
   process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe'),
   process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Microsoft VS Code', 'Code.exe')]));
 
@@ -47,12 +50,19 @@ function launch(exe, args, verbatim) {
   const p = spawn(exe, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: !!verbatim, env });
   p.on('error', e => log('acilamadi', exe, e.message));
   p.unref();
+  return p;
 }
+
+// Mac'te son pencere kapaninca tarayici kapanmaz, Dock'ta bos kalir: uygulama kapanirken kendi actiklarini kapatir.
+const windows = new Set();
 
 function openWindow(url) {
   const b = browser();
   // Ayri profil: kullanicinin tarayicisindan bagimsiz, kendi gorev cubugu simgesiyle acilir.
-  if (b) launch(b, [`--app=${url}`, `--user-data-dir=${path.join(DIR, 'pencere')}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,860']);
+  if (b) {
+    const p = launch(b, [`--app=${url}`, `--user-data-dir=${path.join(DIR, 'pencere')}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,860']);
+    if (MAC) { windows.add(p); p.on('exit', () => windows.delete(p)); }
+  } else if (MAC) mac.open(url).catch(e => log('tarayici acilamadi', e.message));
   else launch('explorer.exe', [url]);
 }
 
@@ -62,7 +72,7 @@ function html(token, nonce, code) {
 <style>@media (prefers-color-scheme: dark) { :root { --vscode-editor-background: #1f2326; --vscode-foreground: #d5d9db; --vscode-editorWidget-background: #272c2f; --vscode-input-background: #191d1f; --vscode-dropdown-background: #272c2f; --vscode-menu-background: #272c2f; } }</style>
 </head><body><div id="app"></div>
 <script nonce="${nonce}">
-window.PROJELER_UYGULAMA = { code: ${code} };
+window.PROJELER_UYGULAMA = { code: ${code}, mac: ${MAC} };
 (() => {
   const T = ${JSON.stringify(token)};
   const post = m => window.postMessage(m, location.origin);
@@ -147,16 +157,17 @@ function start(opt = {}) {
     return r;
   }
 
-  const clip = text => c.powershell('$t=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); Set-Clipboard -Value $t',
-    Buffer.from(String(text), 'utf16le').toString('base64'));
+  const clip = text => (MAC ? mac.copy(String(text)) : c.powershell('$t=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); Set-Clipboard -Value $t',
+    Buffer.from(String(text), 'utf16le').toString('base64')));
 
   async function handle(cmd, a) {
     switch (cmd) {
       case 'open':
         // VS Code kuruluysa klasoru onda acar (aciksa o pencere one gelir), yoksa Dosya Gezgini'nde.
-        if (code) launch(code, [a.path]); else launch('explorer.exe', [a.path]);
+        if (MAC) await (code ? mac.open('-a', code, a.path) : mac.open(a.path));
+        else if (code) launch(code, [a.path]); else launch('explorer.exe', [a.path]);
         return true;
-      case 'explorer': launch('explorer.exe', [`/select,"${a.path}"`], true); return true;
+      case 'explorer': if (MAC) await mac.show(a.path); else launch('explorer.exe', [`/select,"${a.path}"`], true); return true;
       case 'copy': await clip(a.secret ? await c.reveal(a.kind, a.name) : a.text); return true;
       case 'connect': return connect(a.name);
       case 'disconnect': return disconnect(a.type);
@@ -177,6 +188,7 @@ function start(opt = {}) {
     stopped = true;
     clearTimeout(idleTimer);
     for (const r of clients) r.end();
+    for (const p of windows) p.kill();
     server.close();
     try { if (c.readJson(LOCK).pid === process.pid) fs.unlinkSync(LOCK); } catch { /* yoksa da olur */ }
     log('kapandi');

@@ -11,6 +11,11 @@ const T = fs.mkdtempSync(path.join(os.tmpdir(), 'sap-panel-'));
 const w = (p, v) => { const f = path.join(T, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v, null, 2)); return f; };
 const r = p => JSON.parse(fs.readFileSync(path.join(T, p), 'utf8'));
 
+const MAC = process.platform === 'darwin';
+// Telefon ve VPN suruculeri Windows'a ozel.
+const winTest = (name, fn) => test(name, { skip: process.platform !== 'win32' && 'yalnizca Windows' }, fn);
+const macTest = (name, fn) => test(name, { skip: !MAC && 'yalnizca Mac' }, fn);
+
 process.env.SAP_SYSTEMS_FILE = path.join(T, 'cfg', 'systems.json');
 process.env.SAP_PANEL_SAPSHCUT = process.execPath;   // gercek SAP GUI yerine zararsiz bir program
 process.env.SAP_PANEL_KOK = path.join(T, 'kok');
@@ -18,7 +23,11 @@ process.env.SAP_PANEL_LOGON = path.join(T, 'logon.xml');
 process.env.SAP_PANEL_VPN_LISTE = JSON.stringify([
   { type: 'forticlient', tunnel: 'Ornek', site: '1.1.1.1:443' }, { type: 'forticlient', tunnel: 'Yalın VPN', site: '2.2.2.2' },
   { type: 'globalprotect', tunnel: '', site: 'vpn.firma.net' }]);
+// Mac: gercek programlar yerine sahte Programlar klasoru, Anahtar Zinciri'nde ayri bir kayit (sonda silinir).
+process.env.PROJELER_MAC_UYGULAMALAR = path.join(T, 'uygulamalar');
+process.env.PROJELER_ANAHTAR_ADI = `Projeler deneme ${process.pid}`;
 const c = require('./cekirdek.js');
+const mac = require('./mac.js');
 // Telefon: claude.exe yerine node, node da kok klasordeki "remote-control" dosyasini calistirir.
 process.env.PROJELER_TELEFON_DIR = path.join(T, 'telefon');
 process.env.PROJELER_CLAUDE = process.execPath;
@@ -28,8 +37,11 @@ const phone = require('./telefon.js');
 process.env.PROJELER_VPN_DIR = path.join(T, 'vpn-durum');
 process.env.PROJELER_VPN_SURE = JSON.stringify({ poll: 5, open: 100, login: 300, code: 300, idle: 60, blind: 20, busy: 20, reach: 0, alert: 30, back: 60, quiet: 1500, page: 0, outlook: 1500 });
 const forti = require('./forti.js');
+const vpn = require('./vpn.js');
 const ortak = require('./vpn-ortak.js');
 const cp = require('./checkpoint.js');
+// Klasorler yuklenirken okunur. Sira bozulursa testler gercek VPN kayitlarina yazar: hic baslamasin.
+assert.ok(ortak.DIR.startsWith(T) && process.env.PROJELER_TELEFON_DIR.startsWith(T), 'testler gercek klasore bakiyor');
 
 const mcp = s => `{\r\n  "mcpServers": { "sap": { "env": { "SAP_SYSTEM": "${s}" } } }\r\n}\r\n`;
 function reset() {
@@ -47,7 +59,17 @@ function reset() {
 }
 const form = o => ({ url: 'https://10.0.0.1:44300', client: '200', user: 'U', password: '', language: 'tr', insecureTls: true, readOnly: false, description: '', gui: '', ...o });
 test.beforeEach(reset);
-test.after(() => { phone.stop(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+test.after(async () => {
+  if (MAC) await mac.run('/usr/bin/security', ['delete-generic-password', '-s', process.env.PROJELER_ANAHTAR_ADI]);
+  else phone.stop();
+  fs.rmSync(T, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+/** Sahte SAP GUI for Java: aldigi argumanlari satir satir yazar. */
+function fakeSapGui(version, body) {
+  const exe = w(`uygulamalar/SAP Clients/SAPGUI ${version}/SAPGUI ${version}.app/Contents/MacOS/SAPGUI`, `#!/bin/sh\n${body}\n`);
+  fs.chmodSync(exe, 0o755);
+}
 
 test('durum: klasor, eslesme, ayni hesap, sifre sizmaz', async () => {
   const s = await c.state();
@@ -119,6 +141,7 @@ test('VPN sifresi sifreli durur ve geri acilir', async () => {
 });
 
 test('GUI: ulasilamayan sistemde giris denenmez, ulasilanda dogru komut gider', async () => {
+  if (MAC) fakeSapGui('7.80rev5', 'exit 0');
   const un = await c.openGui('yok');
   assert.match(un.error, /yok/);
   const srv = net.createServer(s => s.destroy()).listen(0, '127.0.0.1');
@@ -134,12 +157,67 @@ test('GUI: ulasilamayan sistemde giris denenmez, ulasilanda dogru komut gider', 
   srv.close();
 });
 
+test('mac: baglanti dizgisi', () => {
+  const e = (server, more) => ({ server, sid: 'ABC', routerPath: '', ms: null, ...more });
+  assert.equal(mac.guiRoute(e('10.0.0.1:3210')), '/H/10.0.0.1/S/3210');
+  assert.equal(mac.guiRoute(e('host:sapdp05')), '/H/host/S/3205');
+  assert.equal(mac.guiRoute(e('host')), '/H/host/S/3200');
+  for (const r of ['/H/r.example/S/3299/W/gizli', '/H/r.example/S/3299/W/gizli/', '/H/r.example/S/3299/W/gizli/H/']) assert.equal(mac.guiRoute(e('10.0.0.1:3200', { routerPath: r })), '/H/r.example/S/3299/W/gizli/H/10.0.0.1/S/3200');
+  assert.equal(mac.guiRoute(e('PUBLIC', { ms: { host: 'ms', port: '3601' } })), '/M/ms/S/3601/G/PUBLIC');
+  assert.equal(mac.guiRoute(e('PUBLIC', { ms: { host: 'ms', port: '' } })), '/M/ms/S/sapmsABC/G/PUBLIC');
+  const g = password => mac.guiParams(e('h:3200'), { client: '100', user: 'U', language: 'TR', password });
+  assert.deepEqual(g('Ab1!x#'), { params: 'conn=/H/h/S/3200&clnt=100&user=U&lang=TR&pass=Ab1!x#', passwordSent: true });
+  // Bozulabilecek sifre hic gonderilmez: yanlis giris hesabi kilitler.
+  for (const p of ['a&b', 'a%41', 'a+b', 'a b', 'a=b', 'şifre', 'a"b', 'a/b', 'a\\b']) assert.deepEqual(g(p), { params: 'conn=/H/h/S/3200&clnt=100&user=U&lang=TR', passwordSent: false }, p);
+  assert.deepEqual(['https://a.example:44312/x', 'http://a.example:8001', 'https://a.example', 'https://a.example:8443', 'bozuk'].map(u => (mac.guessEntry(u) || {}).server), ['a.example:3212', 'a.example:3201', undefined, undefined, undefined]);
+});
+
+macTest('mac: SAP GUI for Java dogru dizgiyle acilir, router ve en yeni surum kullanilir', async () => {
+  const out = path.join(T, 'gui.txt');
+  fakeSapGui('7.70rev9', `echo eski > '${out}'`);
+  fakeSapGui('7.80rev10', `printf '%s\\n' "$@" > '${out}.yeni'; mv '${out}.yeni' '${out}'; sleep 3`);
+  fakeSapGui('7.80rev5', `echo eski > '${out}'`);
+  w('logon.xml', '<Landscape><Services><Service type="SAPGUI" uuid="s1" name="R Dev" systemid="X" server="10.9.9.9:3201" routerid="r1"/></Services><Routers><Router uuid="r1" name="r" router="/H/r.example/S/3299"/></Routers></Landscape>');
+  w('cfg/systems.json', { systems: { a: { url: 'https://10.9.9.9:44301', user: 'KULLANICI', password: 'Gizli1!', client: '200' }, b: { url: 'https://10.9.9.9:44301', user: 'KULLANICI', password: 'a&b', client: '200' } } });
+  assert.deepEqual(await c.openGui('a'), { ok: true, name: 'a', entry: 'R Dev' });
+  assert.deepEqual(fs.readFileSync(out, 'utf8').trim().split('\n'), ['-n', '-o', 'conn=/H/r.example/S/3299/H/10.9.9.9/S/3201&clnt=200&user=KULLANICI&lang=TR&pass=Gizli1!']);
+  assert.match((await c.openGui('b')).note, /yapıştır/);
+  assert.ok(!fs.readFileSync(out, 'utf8').includes('pass='));
+  assert.ok(!JSON.stringify(await c.state()).includes('r.example'), 'router yolu (parolasi olabilir) panele gitmemeli');
+  fakeSapGui('7.80rev10', 'exit 3');
+  await assert.rejects(c.openGui('a'), /kod 3/);
+  fs.rmSync(path.join(T, 'uygulamalar'), { recursive: true });
+  assert.match((await c.openGui('a')).error, /SAP GUI for Java bulunamadı/);
+});
+
+macTest('mac: sifre dosyasi korumali, baska anahtarla ve Windows sifresiyle acilmaz, VPN girisi yok', async () => {
+  const f = { type: 'forticlient', tunnel: 'X', site: 's', user: 'u', password: 'Gizli', otp: '', systems: [], note: '' };
+  assert.equal((await c.saveVpn({ old: null, name: 'x', form: f })).ok, true);
+  for (const p of [c.P.vpn, ...fs.readdirSync(c.P.backup).map(x => path.join(c.P.backup, x))]) assert.equal(fs.statSync(p).mode & 0o077, 0, p);
+  const enc = r('cfg/vpn/vpn.json').x.passwordEnc;
+  assert.notEqual(await c.protect('Gizli'), enc);
+  // Baska bir surec de ayni kaydi okuyabilmeli: anahtar bellekte degil, Anahtar Zinciri'nde.
+  const other = await mac.run(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, 'cekirdek.js'))}).unprotect(${JSON.stringify(enc)}).then(x => process.stdout.write(x))`]);
+  assert.deepEqual([other.code, other.out], [0, 'Gizli']);
+  const bad = Buffer.from(enc.slice(5), 'base64'); bad[bad.length - 1] ^= 1;
+  await assert.rejects(c.unprotect('mac1:' + bad.toString('base64')), /yeniden gir/);
+  await assert.rejects(c.unprotect('01000000d08c'), /Windows/);
+  assert.equal((await vpn.connect('x')).reason, 'type');
+  assert.equal((await vpn.disconnect()).ok, false);
+  assert.equal(c.canConnect({ type: 'forticlient', hasPassword: true, user: 'u' }), false);
+});
+
+macTest('mac: VPN programi bulunur, kaldirici secilmez', () => {
+  for (const a of ['FortiClientUninstaller', 'FortiClient', 'GlobalProtect', 'Endpoint Security VPN']) fs.mkdirSync(path.join(T, 'uygulamalar', `${a}.app`), { recursive: true });
+  assert.deepEqual(['forticlient', 'globalprotect', 'checkpoint', 'other'].map(t => { const p = mac.vpnApp(t); return p && path.basename(p); }), ['FortiClient.app', 'GlobalProtect.app', 'Endpoint Security VPN.app', null]);
+});
+
 test('arama Turkce harf ayirmaz', () => {
   assert.equal(c.fold('SATICI İzmir Çağ'), c.fold('satıcı izmir çağ'));
   assert.equal(c.slug('Yalın VPN'), 'yalin-vpn');
 });
 
-test('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yenilenir, kapanir', async () => {
+winTest('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yenilenir, kapanir', async () => {
   const root = path.join(T, 'kok');
   const until = async (what, fn) => { for (let i = 0; i < 300; i++) { if (fn()) return; await new Promise(x => setTimeout(x, 100)); } assert.fail(`${what}: ${JSON.stringify(phone.status())}`); };
   const runs = () => { try { return fs.readFileSync(path.join(T, 'runs.txt'), 'utf8').trim().split('\n').map(l => JSON.parse(l)); } catch { return []; } };
@@ -208,7 +286,7 @@ test('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince yen
   await until('giris kapali', () => !alive(runs().at(-1).pid));
 });
 
-test('forti: adres ve gunlukteki bozuk Turkce adlar', () => {
+winTest('forti: adres ve gunlukteki bozuk Turkce adlar', () => {
   assert.deepEqual([forti.address('a.b.com:10443'), forti.address('https://a.b.com:4443/x'), forti.address('a.b')], [{ host: 'a.b.com', port: 10443 }, { host: 'a.b.com', port: 4443 }, { host: 'a.b', port: 443 }]);
   assert.ok(forti.sameTunnel('vpnstate=connected vpntunnel="YalÄ±n VPN"', 'Yalın VPN'));
   assert.ok(forti.sameTunnel('vpntunnel=BETA vpnuser=x', 'BETA'));
@@ -249,7 +327,7 @@ async function vpnProfile(password = 'sifre1', more = {}) {
   w('cfg/vpn/vpn.json', { ornek: { type: 'forticlient', tunnel: 'Ornek', user: 'a', passwordEnc: await c.protect(password), sap_systems: [], ...more } });
 }
 
-test('forti: basari yalnizca bu baglantinin gunluk satirindan anlasilir', async () => {
+winTest('forti: basari yalnizca bu baglantinin gunluk satirindan anlasilir', async () => {
   await vpnProfile();
   let sent = fakeForti({ log: ['vpnstate=connected vpntunnel=Ornek'] });
   const r = await forti.connect('ornek');
@@ -259,7 +337,7 @@ test('forti: basari yalnizca bu baglantinin gunluk satirindan anlasilir', async 
   assert.equal((await forti.connect('ornek')).reason, 'locked');
 });
 
-test('forti: supheli durumda Connect\'e hic basilmaz', async () => {
+winTest('forti: supheli durumda Connect\'e hic basilmaz', async () => {
   for (const [o, reason] of [[{ stuck: 'BETA' }, 'window'], [{ mark: { log: null, alert: 1 } }, 'window'], [{ up: 'BETA' }, 'other']]) {
     await vpnProfile();
     const sent = fakeForti(o), r = await forti.connect('ornek');
@@ -273,7 +351,7 @@ test('forti: supheli durumda Connect\'e hic basilmaz', async () => {
   assert.deepEqual([(await forti.connect('ornek')).reason, sent], ['cert', []]);
 });
 
-test('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async () => {
+winTest('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async () => {
   await vpnProfile();
   let sent = fakeForti({ blind: true, log: ['vpnstate=connected vpntunnel=Ornek'] });
   assert.deepEqual([(await forti.connect('ornek')).ok, sent], [true, ['close', 'connect']]);
@@ -281,7 +359,7 @@ test('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async () =
   assert.deepEqual([(await forti.connect('ornek')).reason, sent], ['window', ['close']]);
 });
 
-test('forti: kod SMS bildiriminden okunur, gonderen ogrenilir, emin olunmayan mesaj kullanilmaz', async () => {
+winTest('forti: kod SMS bildiriminden okunur, gonderen ogrenilir, emin olunmayan mesaj kullanilmaz', async () => {
   assert.deepEqual(['User name: ali.2026\nToken code: 123456 B001', 'Tek kullanımlık şifreniz: 4821', '778899 VPN doğrulama kodunuzdur', 'Kampanya kodu 1234, son gün 2026', 'Bakiyeniz 1500 TL', 'Saat 13:45 kod bekleniyor', 'AuthCode: 654321\nYour authentication token code is 654321.'].map(ortak.smsCode),
     ['123456', '4821', '778899', '1234', '', '', '654321']);
   assert.equal(ortak.pickCode([{ sender: 'BANKA', text: 'Tek kullanımlık şifre: 111111' }, { sender: 'VPN', text: 'Token code: 222222' }], ''), null);
@@ -302,7 +380,7 @@ test('forti: kod SMS bildiriminden okunur, gonderen ogrenilir, emin olunmayan me
   assert.deepEqual([(await go()).ok, r('vpn-durum/vpn-durum.json').senders], [true, { 'vpn.x.com:443|a': 'vpn@x.com' }]);
 });
 
-test('forti: kod e-postayla gelecekse kapali Outlook Connect\'ten once acilir', async () => {
+winTest('forti: kod e-postayla gelecekse kapali Outlook Connect\'ten once acilir', async () => {
   const ask = s => ({ Login: false, Busy: true, Prompt: s.includes('answer') ? '' : 'Enter token' });
   const mail = [{ sender: 'vpn@x.com', text: 'AuthCode: 333333' }], ok = { logAfter: 'answer', log: ['vpnstate=connected vpntunnel=Ornek'] };
   const go = async (o, more = { otp: 'mail' }) => {
@@ -328,7 +406,7 @@ test('forti: kod e-postayla gelecekse kapali Outlook Connect\'ten once acilir', 
   for (const otp of ['sms', '', 'app']) assert.ok(!(await go({ mail: [] }, { otp })).sent.some(x => x.startsWith('outlook')));
 });
 
-test('forti: kilit yeni sifreyle acilir, kod ikinci kez gonderilmez', async () => {
+winTest('forti: kilit yeni sifreyle acilir, kod ikinci kez gonderilmez', async () => {
   await vpnProfile();
   fakeForti({ log: ['msg="SSLVPN tunnel connection failed" vpntunnel=Ornek'] });
   assert.equal((await forti.connect('ornek')).reason, 'refused');
@@ -383,7 +461,7 @@ async function cpProfile(password = 'sifre1', more = {}) {
 }
 const DENIED = ['IKE connection failed, error code=-1000. Reason: Access denied - wrong user name or password ', 'Failed to connect (1)'];
 
-test('checkpoint: durum ve gunluk okuma', () => {
+winTest('checkpoint: durum ve gunluk okuma', () => {
   assert.deepEqual(cp.sites(INFO('Connected')), [{ site: '1.1.1.1', status: 'Connected' }, { site: 'vpn.baska.com', status: 'Idle' }]);
   const now = new Date(2026, 11, 14, 14, 0, 30), l = s => `[14 Dec 14:00:00] Starting new connection (1)\n[14 Dec 14:00:09] ${s}\n`;
   assert.deepEqual([cp.sinceLogin(l('Failed to connect (1)'), now), cp.sinceLogin(l('Connection was successfully established (1)'), now), cp.sinceLogin('', now)], [30000, Infinity, Infinity]);
@@ -391,7 +469,7 @@ test('checkpoint: durum ve gunluk okuma', () => {
   assert.match(cp.reasonText('x Reason: Negotiation with site failed.\n'), /Negotiation with site failed$/);
 });
 
-test('checkpoint: giris, kod ve kendi kendine yeniden girmeyi onleme', async () => {
+winTest('checkpoint: giris, kod ve kendi kendine yeniden girmeyi onleme', async () => {
   await cpProfile();
   const code = s => ({ Login: false, Code: !s.includes('answer'), Text: 'Site: | Please enter SMS OTP: | Response:' }), never = { onCode: () => new Promise(() => {}) };
   let sent = fakeCp({ after: code, sms: [{ sender: 'SATICI', text: '222222' }], logAfter: 'answer', log: ['Connection was successfully established (1)'] });
@@ -412,7 +490,7 @@ test('checkpoint: giris, kod ve kendi kendine yeniden girmeyi onleme', async () 
   assert.deepEqual([(await cp.connect('satis', never)).ok, sent], [true, ['outlook:true', 'outlook:true', 'outlook:false', 'connectgui', 'connect', 'answer']]);
 });
 
-test('checkpoint: supheli durumda giris yapilmaz, onceki giristen sonra beklenir', async () => {
+winTest('checkpoint: supheli durumda giris yapilmaz, onceki giristen sonra beklenir', async () => {
   for (const [o, reason, want] of [[{ status: 'Connected' }, undefined, []], [{ changed: 'ABC DEF' }, 'cert', ['connectgui']], [{ open: ['Failed to connect (1)'] }, 'unreachable', ['connectgui', 'disconnect']], [{ open: [] }, 'window', ['connectgui', 'disconnect']]]) {
     await cpProfile();
     const sent = fakeCp(o), x = await cp.connect('satis');

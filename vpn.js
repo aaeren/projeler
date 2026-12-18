@@ -2,6 +2,7 @@
 'use strict';
 const c = require('./cekirdek.js');
 const { giveCode } = require('./vpn-ortak.js');
+const { MAC } = require('./mac.js');
 
 const APPS = { forticlient: require('./forti.js'), checkpoint: require('./checkpoint.js') };
 
@@ -12,12 +13,14 @@ function typeOf(name) {
 
 async function connect(name, opt) {
   const type = typeOf(name);
+  if (MAC) return { ok: false, name, sent: false, reason: 'type', error: 'Mac\'te otomatik giriş yok, VPN programından bağlan' };
   if (!APPS[type]) return { ok: false, name, sent: false, reason: 'type', error: `${c.VPN_TYPES[type] || type} için otomatik giriş yok` };
   return { type, ...await APPS[type].connect(name, opt) };
 }
 
 /** type verilmezse bagli olan her VPN kesilir. */
 async function disconnect(type) {
+  if (MAC) return { ok: false, error: 'Mac\'te VPN programından kes' };
   const cut = [];
   for (const t of type ? [type] : Object.keys(APPS)) {
     const r = await APPS[t].disconnect();

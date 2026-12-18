@@ -1,5 +1,5 @@
 // node exe/dene.js — exe kipini gercek ayarlara ve VPN'e dokunmadan dener: gecici klasor, sahte VPN,
-// gorunmez Edge (DevTools protokolu). Ekran goruntuleri PROJELER_DENE_RESIM klasorune (verilirse).
+// gorunmez Edge, Mac'te Chrome (DevTools protokolu). Ekran goruntuleri PROJELER_DENE_RESIM klasorune (verilirse).
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -12,7 +12,7 @@ const T = fs.mkdtempSync(path.join(os.tmpdir(), 'projeler-exe-'));
 const w = (p, v) => { const f = path.join(T, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v, null, 2)); return f; };
 Object.assign(process.env, {
   SAP_SYSTEMS_FILE: path.join(T, 'cfg', 'systems.json'), SAP_PANEL_KOK: path.join(T, 'kok'), SAP_PANEL_LOGON: path.join(T, 'logon.xml'),
-  SAP_PANEL_SAPSHCUT: process.execPath, SAP_PANEL_VPN_LISTE: '[]', PROJELER_VPN_DIR: path.join(T, 'vpn-durum'), PROJELER_UYGULAMA_DIR: path.join(T, 'uygulama'),
+  SAP_PANEL_SAPSHCUT: process.execPath, SAP_PANEL_VPN_LISTE: '[]', PROJELER_VPN_DIR: path.join(T, 'vpn-durum'), PROJELER_MAC_UYGULAMALAR: path.join(T, 'uygulamalar'), PROJELER_ANAHTAR_ADI: `Projeler deneme ${process.pid}`, PROJELER_UYGULAMA_DIR: path.join(T, 'uygulama'),
 });
 w('cfg/systems.json', { defaultSystem: 'dev', systems: {
   dev: { url: 'https://10.255.0.1:44300', client: '100', user: 'DEVUSER', password: 'p1', language: 'TR' },
@@ -22,7 +22,9 @@ fs.mkdirSync(path.join(T, 'kok', 'urun', 'abc', '.git'), { recursive: true });
 const shots = process.env.PROJELER_DENE_RESIM;
 
 const c = require('../cekirdek.js');
+const mac = require('../mac.js');
 const app = require('./uygulama.js');
+const { MAC } = mac;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Sahte VPN: 1. deneme kod ister ve "kilitli" doner; 2. deneme kod ister, kod kendiliginden okunmus gibi soruyu kapatir, baglanir.
@@ -47,10 +49,10 @@ const fakeVpn = {
 // ---------------------------------------------------------------- gorunmez Edge (DevTools protokolu)
 let edges = 0;
 async function edge() {
-  const exe = ['ProgramFiles(x86)', 'ProgramFiles'].map(k => process.env[k] && path.join(process.env[k], 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find(p => p && fs.existsSync(p));
-  assert(exe, 'Edge yok');
+  const exe = MAC ? mac.browser() : ['ProgramFiles(x86)', 'ProgramFiles'].map(k => process.env[k] && path.join(process.env[k], 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find(p => p && fs.existsSync(p));
+  assert(exe, 'tarayici yok');
   const prof = path.join(T, `edge-${++edges}`);
-  const p = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${prof}`, '--no-first-run', '--window-size=1280,860', 'about:blank'], { stdio: 'ignore' });
+  const p = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${prof}`, '--no-first-run', ...(MAC ? ['--use-mock-keychain'] : []), '--window-size=1280,860', 'about:blank'], { stdio: 'ignore' });
   let port;
   for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = fs.readFileSync(path.join(prof, 'DevToolsActivePort'), 'utf8').split('\n'); } catch { /* bekle */ } }
   assert(port, 'Edge acilmadi');
@@ -102,6 +104,18 @@ async function arayuz() {
     await p.shot('2-sap');
 
     await p.ev('document.querySelector("[data-tab=vpn]").click()');
+    if (MAC) {   // otomatik giris yok: yalnizca programi acan dugme
+      await p.until('document.querySelector(".split h1") && document.querySelector(".split h1").textContent === "deneme"', 'VPN sayfasi');
+      assert.strictEqual(await p.ev('!!document.querySelector(".connect")'), false, 'Baglan dugmesi olmamali');
+      assert.match(await p.ev('document.querySelector(".info").textContent'), /Anahtar Zinciri/);
+      await p.ev('document.querySelector("[aria-label=\'Şifreyi göster\']").click()');
+      await p.until('document.querySelector("#f-password").placeholder === "gizli"', 'sifre Anahtar Zinciri ile acilir');
+      assert(await p.ev(click('FortiClient aç')));
+      await p.until('/FortiClient bu bilgisayarda bulunamadı/.test(document.querySelector("#toast").textContent)', 'program yok bildirimi');
+      await p.shot('3-vpn');
+      console.log('arayuz: tamam');
+      return;
+    }
     await p.until('document.querySelector(".connect")', 'Baglan dugmesi');
     await p.ev('document.querySelector(".connect").click()');
     await p.until(`${openDialog} && ${openDialog}.querySelector("input")`, 'kod sorusu');
@@ -146,7 +160,7 @@ async function klasorler() {
     await p.ev('document.querySelector(".columns .row .more").click()');
     await p.until('document.querySelector(".menu")', 'menu');
     const items = await p.ev('[...document.querySelectorAll(".menu button")].map(x => x.textContent)');
-    assert.deepStrictEqual(items, ['Aç', 'SAP GUI aç', 'Dosya Gezgini\'nde göster', 'SAP sistemini değiştir']);
+    assert.deepStrictEqual(items, ['Aç', 'SAP GUI aç', MAC ? 'Finder\'da göster' : 'Dosya Gezgini\'nde göster', 'SAP sistemini değiştir']);
     await p.shot('6-vscodesuz');
 
     process.env.SAP_PANEL_KOK = path.join(T, 'yok');
@@ -199,5 +213,8 @@ async function omur() {
 (async () => {
   try { await arayuz(); await klasorler(); await omur(); console.log('HEPSI TAMAM'); }
   catch (e) { console.error('HATA:', e.stack || e); process.exitCode = 1; }
-  finally { try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* Edge dosyasi kilitli kalabilir */ } }
+  finally {
+    if (MAC) await mac.run('/usr/bin/security', ['delete-generic-password', '-s', process.env.PROJELER_ANAHTAR_ADI]);
+    try { fs.rmSync(T, { recursive: true, force: true }); } catch { /* Edge dosyasi kilitli kalabilir */ }
+  }
 })();

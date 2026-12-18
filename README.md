@@ -1,6 +1,6 @@
 # Projeler
 
-SAP sistemlerini ve VPN profillerini tek pencerede toplayan küçük bir Windows uygulaması. SAP GUI'yi tek tıkla açar, VPN'e bağlanır. İki biçimde kullanılır: tek başına `Projeler.exe` ya da VS Code paneli. İkisi aynı koddan çıkar.
+SAP sistemlerini ve VPN profillerini tek pencerede toplayan küçük bir uygulama. SAP GUI'yi tek tıkla açar, VPN'e bağlanır. Windows için yazıldı, Mac'te kaynaktan çalışır ([aşağıda](#mac)). İki biçimde kullanılır: tek başına `Projeler.exe` ya da VS Code paneli. İkisi aynı koddan çıkar.
 
 ## İndirme
 
@@ -22,7 +22,34 @@ node exe/derle.js
 
 Sonuç `dist\Projeler.exe`. Derlemeden, doğrudan kaynaktan çalıştırmak için `node exe/baslat.js` yeter. Derlenen dosya yayındakiyle bayt bayt aynı çıkmaz, çünkü exe derleme klasörünün yolunu içerir.
 
+## Mac
+
+Node.js 18 ya da üstü ve Google Chrome (ya da Edge) yeter, `npm install` gerekmez:
+
+```
+git clone https://github.com/aaeren/projeler.git
+cd projeler
+open Projeler.command
+```
+
+Sonraki açılışlarda Finder'da `Projeler.command` dosyasına çift tıklayın. Depoyu zip olarak indirirseniz macOS dosyayı engelleyebilir, `git clone` ile indirilende engel çıkmaz.
+
+| Konu | Mac'te |
+|---|---|
+| SAP GUI | SAP GUI for Java açılır (`/Applications/SAP Clients`, en yeni sürüm). Bağlantı `~/Library/Preferences/SAP/SAPGUILandscape.xml` dosyasından bulunur. Orada kayıt yoksa adresin portundan çıkarılır: 443**NN** ve 80**NN** için 32**NN**. Başka portta tahmin edilmez. |
+| SAP şifresi | SAP GUI'ye komut satırından verilir. İçinde `&`, `%`, `+`, `=`, `/`, boşluk, tırnak ya da Türkçe harf varsa verilmez, çünkü bozulup yanlış giriş sayılabilir. Panel bunu söyler, şifreyi panelden kopyalayıp yapıştırırsınız. |
+| VPN | **Otomatik giriş yok.** Düğme FortiClient, GlobalProtect ya da Check Point programını açar. Kullanıcı ve şifre panelden kopyalanabilir. |
+| VPN şifresi | `vpn.json` içinde AES-256-GCM ile şifreli durur. Anahtarı Anahtar Zinciri'ndeki **Projeler VPN** kaydıdır. Aynı Mac hesabında çalışan programlar bu kaydı okuyabilir. Windows'ta kaydedilen şifre Mac'te açılmaz, yeniden girilir. |
+| Durum ve günlük | `~/Library/Application Support/Projeler` |
+| Yok | Telefon bağlantısı, tek dosyalık uygulama, VS Code eklentisi (Mac'te denenmedi). |
+
+Mac sürümü GitHub'ın Mac makinelerinde (Apple ve Intel işlemci) sınanıyor. Orada gerçek SAP GUI ve VPN programı yok: SAP GUI'nin doğru komutla çağrıldığı sahte bir programla görüldü, **gerçek SAP GUI for Java ile giriş henüz denenmedi**. SAP GUI açılmazsa ayrıntı `~/Library/Logs/sapgui.log` dosyasındadır.
+
+Denemek (gerçek ayarlara dokunmaz): `node --test test.js` ve `node exe/dene.js` (Node 22 ya da üstü ister).
+
 ## Neye erişir
+
+Windows için; Mac'teki farklar yukarıda.
 
 | Konu | Ne yapar | Nerede |
 |---|---|---|
@@ -121,6 +148,8 @@ Denemek (gerçek ayarlara ve VPN'e dokunmaz):
 |---|---|
 | `cekirdek.js` | Ortak çekirdek: dosyalar, SAP GUI, VPN |
 | `eklenti.js`, `panel/` | VS Code paneli |
+| `mac.js` | Mac karşılıkları: Anahtar Zinciri, SAP GUI for Java, Finder, pano |
+| `Projeler.command` | Mac'te çift tıklayınca paneli açar |
 | `vpn.js` | Profilin programına göre doğru sürücüyü seçer |
 | `forti.js`, `checkpoint.js` | Bağlanma: kurallar ve kararlar |
 | `vpn-ortak.js` | İkisinin ortak parçaları: deneme kaydı, kilit, SMS ve e-posta kodu |
@@ -132,7 +161,7 @@ Denemek (gerçek ayarlara ve VPN'e dokunmaz):
 | `exe/uygulama.js` | Exe kipi: yerel sunucu, Edge uygulama penceresi, VS Code'un soru pencereleri yerine panel içi kutular |
 | `exe/baslat.js` | Exe'nin giriş noktası: gömülü dosyaları açar, uygulamayı başlatır |
 | `exe/derle.js` | `dist\Projeler.exe`'yi üretir ve denetler |
-| `exe/dene.js`, `exe/dene-sea.js` | Exe kipinin denemeleri |
+| `exe/dene.js`, `exe/dene-sea.js`, `exe/dene-mac.sh` | Exe kipinin denemeleri |
 | `test.js` | `node --test test.js` |
 | `kur.cmd` | Paketler ve VS Code'a kurar. Kod değişince yeniden çalıştır, sonra pencereleri yenile. |
 | `masaustu.ps1` | Masaüstü simgesini koyar |

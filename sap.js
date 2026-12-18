@@ -11,6 +11,7 @@ const HELP = `Kullanım:
   node sap.js vpn <profil> [kod]        FortiClient ve Check Point'te bağlanır, öbürlerinde programı açar
   node sap.js vpn-kod <profil> <kod>    kod bekleyen bağlantıya kodu verir
   node sap.js vpn-kes                   bağlı VPN'i keser
+  Mac'te VPN'e otomatik giriş yok: vpn <profil> yalnızca programı açar
 
   vpn --yine         başarısız denemeden sonra aynı şifreyle bir kez daha dener (yalnızca kullanıcı onaylarsa)
   vpn --sertifika    değişen sunucu sertifikasını kabul eder (yalnızca kullanıcı onaylarsa)`;
@@ -49,7 +50,7 @@ async function main(argv) {
   }
   if (cmd === 'gui' && arg) {
     const r = await c.openGui(c.fold(arg));
-    if (r.ok) { console.log(`AÇILDI: ${r.name} (${r.entry})`); return 0; }
+    if (r.ok) { console.log(`AÇILDI: ${r.name} (${r.entry})${r.note ? `. ${r.note}` : ''}`); return 0; }
     console.log(`AÇILMADI: ${r.error}`);
     if (r.unreachable) {
       const s = await c.state();
@@ -68,7 +69,7 @@ async function main(argv) {
       if (!v) { console.log(`${arg} adında bir VPN yok. Olanlar: ${all.map(x => x.name).join(', ')}`); return 1; }
       if (c.canConnect(v)) return connect(v.name, extra, flags);
       const r = await c.openVpn(v.type);
-      console.log(r.ok ? `AÇILDI: ${r.program}, bağlantı: ${v.tunnel || v.site}. Giriş otomatik değil${['forticlient', 'checkpoint'].includes(v.type) ? ', panelde kullanıcı ve şifre kayıtlı değil' : ''}.` : `AÇILMADI: ${r.error}`);
+      console.log(r.ok ? `AÇILDI: ${r.program}, bağlantı: ${v.tunnel || v.site}. Giriş otomatik değil${process.platform === 'darwin' ? '' : ['forticlient', 'checkpoint'].includes(v.type) ? ', panelde kullanıcı ve şifre kayıtlı değil' : ''}.` : `AÇILMADI: ${r.error}`);
       return r.ok ? 0 : 1;
     }
     const on = await c.reachability();

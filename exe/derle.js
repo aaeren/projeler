@@ -13,7 +13,7 @@ const WORK = path.join(OUT, 'yapim');
 const EXE = path.join(OUT, 'Projeler.exe');
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 // Exe'ye girenler. telefon.js, liste.js ve eklenti.js VS Code'a ozel, girmez.
-const FILES = ['cekirdek.js', 'vpn.js', 'vpn-ortak.js', 'forti.js', 'forti.ps1', 'checkpoint.js', 'checkpoint.ps1',
+const FILES = ['cekirdek.js', 'mac.js', 'vpn.js', 'vpn-ortak.js', 'forti.js', 'forti.ps1', 'checkpoint.js', 'checkpoint.ps1',
   'panel/panel.js', 'panel/panel.css', 'simge.png', 'exe/uygulama.js', 'exe/baslat.js'];
 const version = require('../package.json').version;
 
@@ -52,6 +52,7 @@ function checkPe(b) {
 }
 
 async function main() {
+  if (process.platform !== 'win32') throw new Error('Tek dosyalik exe yalnizca Windows icin. Mac\'te Projeler.command ile kaynaktan acilir.');
   checkRequires();
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(WORK, { recursive: true });

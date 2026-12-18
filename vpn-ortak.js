@@ -6,8 +6,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const c = require('./cekirdek.js');
+const mac = require('./mac.js');
 
-const DIR = process.env.PROJELER_VPN_DIR || path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Projeler');
+const DIR = process.env.PROJELER_VPN_DIR || (mac.MAC ? mac.dataDir() : path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Projeler'));
 const STATE = path.join(DIR, 'vpn-durum.json');   // { certs: { sunucu: {...} }, attempts: { "sunucu|kullanici": {...} } }
 const RUN = path.join(DIR, 'vpn-calisan.json');   // su an baglanan surec, iki baglanti ayni anda baslamasin diye
 const CODE = path.join(DIR, 'vpn-kod.json');      // "node sap.js vpn-kod" ile verilen kod

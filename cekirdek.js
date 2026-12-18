@@ -8,15 +8,17 @@ const dns = require('dns');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const mac = require('./mac.js');
 
 const env = process.env;
+const { MAC } = mac;
 const P = {
   get root() { return env.SAP_PANEL_KOK || P.setting || path.join(os.homedir(), 'projects'); },
   setting: '',
   get systems() { return env.SAP_SYSTEMS_FILE || path.join(os.homedir(), '.sap-mcp', 'systems.json'); },
   get vpn() { return path.join(path.dirname(P.systems), 'vpn', 'vpn.json'); },
   get backup() { return path.join(path.dirname(P.systems), 'backup'); },
-  get landscape() { return env.SAP_PANEL_LOGON || path.join(env.APPDATA || '', 'SAP', 'Common', 'SAPUILandscape.xml'); },
+  get landscape() { return env.SAP_PANEL_LOGON || (MAC ? mac.landscape() : path.join(env.APPDATA || '', 'SAP', 'Common', 'SAPUILandscape.xml')); },
 };
 
 // ------------------------------------------------------------------ dosya okuma ve yazma
@@ -33,15 +35,18 @@ function readJson(file) {
 /** Dosyayi yeniden okur, degisikligi uygular, eskisini yedekler, tek hamlede yazar. */
 function updateJson(file, change) {
   const root = change(readJson(file));
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // Dosyalarda sifre var: Mac'te yalnizca bu kullanici okuyabilsin (Windows'ta klasor izinleri zaten boyle, mode etkisiz).
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.yeni`;
-  fs.writeFileSync(tmp, JSON.stringify(root, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(root, null, 2), { mode: 0o600 });
   if (fs.existsSync(file)) {
     const prefix = path.basename(file, '.json');
     const d = new Date(), p = (n, l = 2) => String(n).padStart(l, '0');
     const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
-    fs.mkdirSync(P.backup, { recursive: true });
-    fs.copyFileSync(file, path.join(P.backup, `${prefix}-${stamp}.json`));
+    fs.mkdirSync(P.backup, { recursive: true, mode: 0o700 });
+    const copy = path.join(P.backup, `${prefix}-${stamp}.json`);
+    fs.copyFileSync(file, copy);
+    if (MAC) fs.chmodSync(copy, 0o600);
     // Sadece bu programin yazdigi yedeklerden son 10 tanesi kalir.
     const mine = new RegExp(`^${prefix}-\\d{8}-\\d{6}-\\d{3}\\.json$`);
     fs.readdirSync(P.backup).filter(f => mine.test(f)).sort().reverse().slice(10).forEach(f => fs.unlinkSync(path.join(P.backup, f)));
@@ -77,13 +82,18 @@ function powershell(script, input = '') {
 }
 
 // VPN sifresi yalnizca bu Windows hesabinin acabilecegi bicimde saklanir (DPAPI).
-// Bicim ConvertFrom-SecureString ile ayni: baglanma betikleri ConvertTo-SecureString ile okur.
-const protect = plain => powershell(
+// Bicim ConvertFrom-SecureString ile ayni: baglanma betikleri ConvertTo-SecureString ile okur. Mac'te Anahtar Zinciri (mac.js).
+const dpapiProtect = plain => powershell(
   '$ErrorActionPreference="Stop"; $p=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); ConvertTo-SecureString $p -AsPlainText -Force | ConvertFrom-SecureString',
   Buffer.from(plain, 'utf16le').toString('base64'));
-const unprotect = async enc => Buffer.from(await powershell(
+const dpapiUnprotect = async enc => Buffer.from(await powershell(
   '$ErrorActionPreference="Stop"; $s=ConvertTo-SecureString ([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Object Net.NetworkCredential("",$s)).Password))',
   enc), 'base64').toString('utf16le');
+const protect = MAC ? mac.protect : dpapiProtect;
+const unprotect = MAC ? mac.unprotect : async enc => {
+  if (enc.startsWith(mac.PREFIX)) throw new Error('Bu şifre Mac\'te kaydedilmiş, Windows\'ta açılamaz. Şifreyi yeniden gir.');
+  return dpapiUnprotect(enc);
+};
 
 // ------------------------------------------------------------------ klasorler
 
@@ -140,9 +150,14 @@ function logonEntries() {
   const decode = s => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   const attr = (tag, k) => { const m = tag.match(new RegExp(`\\s${k}="([^"]*)"`)); return m ? decode(m[1]) : ''; };
+  const byId = (tag, make) => new Map([...xml.matchAll(new RegExp(`<${tag}\\s[^>]*>`, 'g'))].map(m => [attr(m[0], 'uuid'), make(m[0])]));
+  // Yalnizca Mac'te gerekir: orada baglanti kayit adiyla degil tam yoluyla acilir.
+  const routers = MAC ? byId('Router', t => attr(t, 'router')) : new Map();
+  const ms = MAC ? byId('Messageserver', t => ({ host: attr(t, 'host'), port: attr(t, 'port') })) : new Map();
   const seen = new Set();
   const list = [...xml.matchAll(/<Service\s[^>]*>/g)].map(m => m[0])
-    .map(t => ({ name: attr(t, 'name'), sid: attr(t, 'systemid'), server: attr(t, 'server'), router: !!attr(t, 'routerid'), type: attr(t, 'type') }))
+    .map(t => ({ name: attr(t, 'name'), sid: attr(t, 'systemid'), server: attr(t, 'server'), router: !!attr(t, 'routerid'), type: attr(t, 'type'),
+      ...(MAC && { routerPath: routers.get(attr(t, 'routerid')) || '', ms: ms.get(attr(t, 'msid')) || null }) }))
     .filter(e => e.type === 'SAPGUI' && e.name && e.server && !seen.has(e.name) && seen.add(e.name));
   logonCache = { stamp, list };
   return list;
@@ -166,7 +181,7 @@ async function guiEntry(sys) {
   // Ayni sunucuda birden cok kayit varsa: SID'i aciklamada (ya da ayni adresli sistemin aciklamasinda) gecen, yoksa en kucuk port.
   const notes = [sys, ...Object.values(systemMap()).filter(o => isObj(o) && o.url === sys.url)].map(o => str(o.description));
   const bySid = notes.map(n => hits.find(e => e.sid && new RegExp(`\\b${e.sid}\\b`).test(n))).find(Boolean);
-  return bySid || hits.sort((a, b) => (+a.server.split(':')[1] || 0) - (+b.server.split(':')[1] || 0))[0] || null;
+  return bySid || hits.sort((a, b) => (+a.server.split(':')[1] || 0) - (+b.server.split(':')[1] || 0))[0] || (MAC ? mac.guessEntry(sys.url) : null);
 }
 
 function reachable(host, port, ms = 2000) {
@@ -212,10 +227,19 @@ async function openGui(name) {
   const vpns = vpnsOf(key);
   const entry = await guiEntry(s);
   if (!entry) return { ok: false, error: `${key} için SAP Logon kaydı bulunamadı, sistemin ayarından seç` };
-  const [host, port] = entry.server.split(':');
-  if (!entry.router && !(await reachable(host, +port || 3200))) return { ok: false, unreachable: true, vpns, error: `${key} sunucusuna ulaşılamıyor, VPN bağlı olmayabilir` };
+  const [host, port] = entry.ms ? [entry.ms.host, entry.ms.port] : entry.server.split(':');
+  // Mesaj sunucusunun portu kayitta yoksa denetlenecek bir sey yok, SAP GUI kendisi soyler.
+  if (!entry.router && !(entry.ms && !+port) && !(await reachable(host, +port || 3200))) return { ok: false, unreachable: true, vpns, error: `${key} sunucusuna ulaşılamıyor, VPN bağlı olmayabilir` };
   const password = str(s.password).startsWith('env:') ? str(env[s.password.slice(4)]) : str(s.password);
   if (!password) return { ok: false, error: `${key} için şifre kayıtlı değil` };
+  if (MAC) {
+    if (entry.router && !entry.routerPath) return { ok: false, error: `${key} için SAP Logon kaydındaki SAProuter adresi okunamadı` };
+    const gui = mac.sapGui();
+    if (!gui) return { ok: false, error: 'SAP GUI for Java bulunamadı (Programlar / SAP Clients)' };
+    const { params, passwordSent } = mac.guiParams(entry, { client: str(s.client) || '100', user: str(s.user), language: str(s.language) || 'TR', password });
+    await mac.startGui(gui, params);
+    return { ok: true, name: key, entry: entry.name, ...(!passwordSent && { note: 'Şifredeki bir işaret Mac\'te aktarılamıyor. Şifreyi panelden kopyalayıp SAP GUI\'ye yapıştır.' }) };
+  }
   const exe = sapshcut();
   if (!exe) return { ok: false, error: 'SAP GUI bulunamadı' };
   const q = v => `"${v.replace(/"/g, '\\"')}"`;
@@ -232,8 +256,8 @@ const vpnsOf = system => {
   catch { return []; }
 };
 
-/** Programin kendisi baglanabilir mi: FortiClient ve sifresi kayitli. */
-const canConnect = v => ['forticlient', 'checkpoint'].includes(v.type) && !!v.hasPassword && !!v.user;
+/** Programin kendisi baglanabilir mi: FortiClient ya da Check Point ve sifresi kayitli. Mac'te otomatik giris yok. */
+const canConnect = v => !MAC && ['forticlient', 'checkpoint'].includes(v.type) && !!v.hasPassword && !!v.user;
 
 const slug = s => fold(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -242,6 +266,7 @@ let clientCache = null;
 /** FortiClient ve GlobalProtect'te zaten tanimli baglantilar. */
 async function vpnClients() {
   if (env.SAP_PANEL_VPN_LISTE) return JSON.parse(env.SAP_PANEL_VPN_LISTE);
+  if (MAC) return [];
   if (!clientCache) {
     clientCache = powershell(`
 $l = @()
@@ -279,9 +304,9 @@ const VPN_EXE = {
 
 /** VPN programinin penceresini acar. Otomatik giris vpn.js icinde. */
 async function openVpn(type) {
-  const exe = (VPN_EXE[type] || []).find(p => fs.existsSync(p));
+  const exe = MAC ? mac.vpnApp(type) : (VPN_EXE[type] || []).find(p => fs.existsSync(p));
   if (!exe) return { ok: false, error: `${VPN_TYPES[type] || type} bu bilgisayarda bulunamadı` };
-  await launch(exe, []);
+  if (MAC) await mac.open(exe); else await launch(exe, []);
   return { ok: true, program: VPN_TYPES[type] };
 }
 
