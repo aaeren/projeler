@@ -97,7 +97,7 @@ async function main() {
   res.outputResource(pe);
   fs.writeFileSync(exe, Buffer.from(pe.generate()));
 
-  // Denetim (bu bilgisayarda Akilli Uygulama Denetimi imzasiz exe'yi calistirmiyor, exe ancak boyle sinanir):
+  // Denetim (Akilli Uygulama Denetimi imzasiz exe'yi engellerse exe ancak boyle sinanir):
   // blob ve acilmis sigorta yerinde mi, PE yapisi ve relocation bloklari tutarli mi.
   const bin = fs.readFileSync(exe);
   if (!bin.includes(Buffer.from(`${FUSE}:1`))) throw new Error('SEA sigortasi acilmamis');
