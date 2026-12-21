@@ -236,7 +236,15 @@ async function openGui(name) {
     if (entry.router && !entry.routerPath) return { ok: false, error: `${key} için SAP Logon kaydındaki SAProuter adresi okunamadı` };
     const gui = mac.sapGui();
     if (!gui) return { ok: false, error: 'SAP GUI for Java bulunamadı (Programlar / SAP Clients)' };
-    const { params, passwordSent } = mac.guiParams(entry, { client: str(s.client) || '100', user: str(s.user), language: str(s.language) || 'TR', password });
+    const login = { client: str(s.client) || '100', user: str(s.user), language: str(s.language) || 'TR', password, insecureTls: s.insecureTls === true, name: key };
+    const t = await mac.ticket(s.url, login);
+    // Sifre reddedildiyse SAP GUI'ye de gonderilmez: ikinci yanlis giris olurdu.
+    if (t.denied) return { ok: false, error: `${key} kullanıcı adını ya da şifreyi kabul etmedi. Hesap kilitlenmesin diye SAP GUI açılmadı, şifreyi kontrol et.` };
+    if (t.ticket) {
+      await mac.openShortcut(gui, mac.shortcut(entry, login, t.ticket));
+      return { ok: true, name: key, entry: entry.name };
+    }
+    const { params, passwordSent } = mac.guiParams(entry, login);
     await mac.startGui(gui, params);
     return { ok: true, name: key, entry: entry.name, ...(!passwordSent && { note: 'Şifredeki bir işaret Mac\'te aktarılamıyor. Şifreyi panelden kopyalayıp SAP GUI\'ye yapıştır.' }) };
   }

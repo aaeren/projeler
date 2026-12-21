@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
+const http = require('http');
 const path = require('path');
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'sap-panel-'));
@@ -175,13 +176,77 @@ test('mac: baglanti dizgisi', () => {
   assert.deepEqual(['https://a.example:44312/x', 'http://a.example:8001', 'https://a.example', 'https://a.example:8443', 'bozuk'].map(u => (mac.guessEntry(u) || {}).server), ['a.example:3212', 'a.example:3201', undefined, undefined, undefined]);
 });
 
+/** Sahte SAP: bilet servisi verilen cevabi doner, gelen istekleri yazar. */
+async function fakeSap(status, body) {
+  const seen = [];
+  const srv = http.createServer((q, a) => {
+    seen.push(`${q.url} ${Buffer.from((q.headers.authorization || '').slice(6), 'base64')} ${q.headers.cookie || ''}`.trim());
+    const t = q.url.startsWith('/sap/bc/adt/security/reentranceticket');
+    a.writeHead(t ? status : 200, t && status === 200 ? { 'set-cookie': ['SAP_SESSIONID_X_100=abc; path=/', 'MYSAPSSO2=gizli; path=/'] } : {});
+    a.end(t ? body : '');
+  }).listen(0, '127.0.0.1');
+  await new Promise(x => srv.on('listening', x));
+  srv.unref();
+  return { url: `http://127.0.0.1:${srv.address().port}`, port: srv.address().port, seen, close: () => srv.close() };
+}
+
+test('mac: giris bileti ve kisayol dosyasi', async () => {
+  const login = { client: '100', user: 'U', language: 'TR', password: 'ş&%1' };
+  const t = 'AjExMDAgAA9wb3J0YWw6dGVzdA==/+x1';
+  const ok = await fakeSap(200, `${t}\n`);
+  assert.deepEqual(await mac.ticket(ok.url, login), { ticket: t });
+  for (let i = 0; i < 50 && ok.seen.length < 2; i++) await new Promise(x => setTimeout(x, 20));
+  assert.deepEqual(ok.seen, ['/sap/bc/adt/security/reentranceticket?sap-client=100&sap-language=TR U:ş&%1', '/sap/public/bc/icf/logoff  SAP_SESSIONID_X_100=abc']);
+  ok.close();
+  for (const [status, body, want] of [[401, '', { denied: true }], [403, 'x', {}], [404, 'x', {}], [200, '<html>giris sayfasi</html>', {}]]) {
+    const s = await fakeSap(status, body);
+    assert.deepEqual(await mac.ticket(s.url, login), want, String(status));
+    assert.equal(s.seen.filter(x => x.includes('reentranceticket')).length, 1, 'tek istek');
+    s.close();
+  }
+  assert.deepEqual(await mac.ticket('http://127.0.0.1:1', login), {});
+  const text = mac.shortcut({ server: '10.0.0.1:3201', sid: 'ABC', routerPath: '/H/r/S/3299', ms: null }, { ...login, name: 'dev' }, t);
+  assert.ok(text.includes(`guiparm="/H/r/S/3299/H/10.0.0.1/S/3201"\nName=ABC\nClient=100\n[User]\nName=U\nat="MYSAPSSO2=${t}"\nLanguage=TR\n`), text);
+  assert.ok(!text.includes(login.password));
+});
+
+macTest('mac: SAP GUI biletle acilir, sifre reddedilince hic acilmaz', async () => {
+  // Gercek Mac programi: dosyayi Finder'in verdigi yoldan alir ve icerigini yazar.
+  const out = path.join(T, 'sap.txt'), app = path.join(T, 'uygulamalar', 'SAPGUI 8.10.app');
+  fs.rmSync(path.join(T, 'uygulamalar'), { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(app));
+  const src = w('sahte.applescript', `on open f\n  do shell script "stat -f %Lp " & quoted form of POSIX path of (item 1 of f) & " > ${out}.y; cat " & quoted form of POSIX path of (item 1 of f) & " >> ${out}.y; mv ${out}.y ${out}"\nend open`);
+  assert.equal((await mac.run('/usr/bin/osacompile', ['-o', app, src])).code, 0);
+  const bin = path.join(app, 'Contents', 'MacOS');
+  fs.copyFileSync(path.join(bin, fs.readdirSync(bin)[0]), path.join(bin, 'SAPGUI'));
+  const s = await fakeSap(200, 'AjExMDAgAA9wb3J0YWw6dGVzdA==');
+  w('logon.xml', `<Service type="SAPGUI" name="Dev" systemid="ABC" server="127.0.0.1:${s.port}"/>`);
+  w('cfg/systems.json', { systems: { a: { url: s.url, user: 'U', password: 'a&b ş', client: '100' } } });
+  assert.deepEqual(await c.openGui('a'), { ok: true, name: 'a', entry: 'Dev' });
+  for (let i = 0; i < 150 && !fs.existsSync(out); i++) await new Promise(x => setTimeout(x, 100));
+  const got = fs.readFileSync(out, 'utf8');
+  assert.match(got, /^600\n\[System\]/);
+  assert.match(got, /at="MYSAPSSO2=AjEx/);
+  assert.ok(!got.includes('a&b'));
+  s.close();
+  fs.rmSync(out);
+  const no = await fakeSap(401, '');
+  w('logon.xml', `<Service type="SAPGUI" name="Dev" systemid="ABC" server="127.0.0.1:${no.port}"/> `);
+  w('cfg/systems.json', { systems: { a: { url: no.url, user: 'U', password: 'x', client: '100' } } });
+  assert.match((await c.openGui('a')).error, /kabul etmedi/);
+  await new Promise(x => setTimeout(x, 1500));
+  assert.ok(!fs.existsSync(out), 'SAP GUI acilmamali');
+  no.close();
+});
+
 macTest('mac: SAP GUI for Java dogru dizgiyle acilir, router ve en yeni surum kullanilir', async () => {
   const out = path.join(T, 'gui.txt');
   fakeSapGui('7.70rev9', `echo eski > '${out}'`);
   fakeSapGui('7.80rev10', `printf '%s\\n' "$@" > '${out}.yeni'; mv '${out}.yeni' '${out}'; sleep 3`);
   fakeSapGui('7.80rev5', `echo eski > '${out}'`);
   w('logon.xml', '<Landscape><Services><Service type="SAPGUI" uuid="s1" name="R Dev" systemid="X" server="10.9.9.9:3201" routerid="r1"/></Services><Routers><Router uuid="r1" name="r" router="/H/r.example/S/3299"/></Routers></Landscape>');
-  w('cfg/systems.json', { systems: { a: { url: 'https://10.9.9.9:44301', user: 'KULLANICI', password: 'Gizli1!', client: '200' }, b: { url: 'https://10.9.9.9:44301', user: 'KULLANICI', password: 'a&b', client: '200' } } });
+  // Bilet alinamayan sistem (adrese ulasilmiyor, yalnizca router): sifre baglanti dizgisinde.
+  w('cfg/systems.json', { systems: { a: { url: 'https://127.0.0.1:1', user: 'KULLANICI', password: 'Gizli1!', client: '200', gui: 'R Dev' }, b: { gui: 'R Dev', url: 'https://127.0.0.1:1', user: 'KULLANICI', password: 'a&b', client: '200' } } });
   assert.deepEqual(await c.openGui('a'), { ok: true, name: 'a', entry: 'R Dev' });
   assert.deepEqual(fs.readFileSync(out, 'utf8').trim().split('\n'), ['-n', '-o', 'conn=/H/r.example/S/3299/H/10.9.9.9/S/3201&clnt=200&user=KULLANICI&lang=TR&pass=Gizli1!']);
   assert.match((await c.openGui('b')).note, /yapıştır/);

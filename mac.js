@@ -4,6 +4,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const http = require('http');
+const https = require('https');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
@@ -147,7 +149,58 @@ function guiParams(entry, { client, user, language, password }) {
   return { params: p.filter(Boolean).join('&'), passwordSent };
 }
 
-/** SAP GUI'yi acar. Acilir acilmaz hatayla kapanirsa soyler. */
+/**
+ * SAP'tan tek seferlik giris bileti (Eclipse'in SAP GUI'yi sifre sormadan acarken kullandigi servis).
+ * Doner: { ticket } | { denied: true } (sifre kabul edilmedi) | {} (sistemde ADT kapali ya da adrese ulasilamiyor).
+ */
+function ticket(url, { client, user, language, password, insecureTls }, ms = 8000) {
+  return new Promise(resolve => {
+    let u;
+    try { u = new URL(`/sap/bc/adt/security/reentranceticket?sap-client=${client}&sap-language=${language}`, url); } catch { resolve({}); return; }
+    const req = (u.protocol === 'https:' ? https : http).request(u, { headers: { authorization: `Basic ${Buffer.from(`${user}:${password}`, 'utf8').toString('base64')}`, accept: 'text/plain' }, rejectUnauthorized: !insecureTls, timeout: ms }, res => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', d => { body += d; if (body.length > 20000) req.destroy(); });
+      res.on('error', () => resolve({}));
+      res.on('end', () => {
+        const session = (res.headers['set-cookie'] || []).map(c => c.split(';')[0]).filter(c => /^(SAP_SESSIONID|sap-usercontext)/.test(c)).join('; ');
+        if (session) logoff(u, session, insecureTls);
+        const t = body.trim();
+        resolve(res.statusCode === 401 ? { denied: true } : res.statusCode === 200 && /^[A-Za-z0-9+/=!%*_-]{20,}$/.test(t) ? { ticket: t } : {});
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('sure doldu')));
+    req.on('error', () => resolve({}));
+    req.end();
+  });
+}
+
+/** Bilet icin acilan oturum sistemde acik kalmasin. */
+function logoff(u, cookie, insecureTls) {
+  const r = (u.protocol === 'https:' ? https : http).get(new URL('/sap/public/bc/icf/logoff', u), { headers: { cookie }, rejectUnauthorized: !insecureTls, timeout: 5000 }, x => x.resume());
+  r.on('timeout', () => r.destroy());
+  r.on('error', () => {});
+}
+
+/** SAP kisayol dosyasi (.sap): sifre yerine bilet tasir. */
+function shortcut(entry, { client, user, language, name }, t) {
+  const line = v => String(v).replace(/[\r\n"]/g, '');
+  return ['[System]', `guiparm="${line(guiRoute(entry))}"`, `Name=${line(entry.sid || name)}`, `Client=${line(client)}`,
+    '[User]', `Name=${line(user)}`, `at="MYSAPSSO2=${line(t)}"`, `Language=${line(language)}`,
+    '[Function]', 'Type=Transaction', 'Command=SESSION_MANAGER', '[Configuration]', 'GuiSize=Maximized', '[Options]', 'Reuse=0', ''].join('\n');
+}
+
+/** Kisayolu SAP GUI ile acar. Dosyada bilet var: yalnizca bu kullanici okur, bir dakika sonra silinir. */
+async function openShortcut(exe, text, keep = 60) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'projeler-gui-'));   // 0700
+  const file = path.join(dir, 'giris.sap');
+  fs.writeFileSync(file, text, { mode: 0o600 });
+  // Ayri surec siler: komut satirindan acilinca bu surec SAP GUI dosyayi okumadan biter.
+  spawn('/bin/sh', ['-c', 'sleep "$1"; rm -rf "$2"', 'sh', String(keep), dir], { detached: true, stdio: 'ignore' }).unref();
+  try { await open('-a', path.join(exe, '..', '..', '..'), file); } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(`SAP GUI açılamadı: ${e.message}`); }
+}
+
+/** SAP GUI'yi baglanti dizgisiyle acar (bilet alinamayan sistem). Acilir acilmaz hatayla kapanirsa soyler. */
 function startGui(exe, params, ms = 2000) {
   return new Promise((resolve, reject) => {
     const p = spawn(exe, ['-n', '-o', params], { detached: true, stdio: 'ignore', cwd: os.homedir() });
@@ -157,4 +210,4 @@ function startGui(exe, params, ms = 2000) {
   });
 }
 
-module.exports = { MAC, dataDir, landscape, run, protect, unprotect, copy, open, show, vpnApp, sapGui, browser, vscode, guessEntry, guiRoute, guiParams, startGui, PREFIX };
+module.exports = { MAC, dataDir, landscape, run, protect, unprotect, copy, open, show, vpnApp, sapGui, browser, vscode, guessEntry, guiRoute, guiParams, startGui, ticket, shortcut, openShortcut, PREFIX };
