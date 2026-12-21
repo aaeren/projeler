@@ -170,7 +170,10 @@ const steps = {
     const p = page(), v = see(p);
     if (!v.Login || v.Busy || v.Tunnel !== q.tunnel || v.User !== q.user || v.PassLength !== q.length) throw new Error('Ekrandaki bilgiler beklenenle ayni degil');
     clicked = true;
-    press(part(p.list, 'connect').el, 'Connect');
+    const r = $.AXUIElementPerformAction(part(p.list, 'connect').el, $('AXPress'));
+    // -25202: ekran o anda bastan cizildi, dugme artik yok, yani basilmadi.
+    if (r === -25202) { clicked = false; throw new Error('Ekrandaki bilgiler beklenenle ayni degil'); }
+    if (r !== 0) throw new Error('Connect dugmesine basilamadi (' + r + ')');
     return true;
   },
   answer(q) {

@@ -56,6 +56,12 @@ const seen = async (what, ms = 60000) => { for (const t0 = Date.now(); Date.now(
 
 const tests = [
   ['dogru sifre: tek giris, baglanir, kesilir', { GIRIS: 1 }, r => cutOk(r) && r.kesme.name === 'TEST' && free(), () => andCut(forti.connect('dogru', opt()))],
+  // FortiClient baglanti kesildikten bir iki saniye sonra ekranini bastan ciziyor, yeni giris o ana denk gelebilir.
+  ['kesilir kesilmez yeniden baglanma: her seferinde tek giris', { GIRIS: 5 }, r => r.hepsi.every(cutOk) && free(), async () => {
+    const hepsi = [];
+    for (const wait of [0, 400, 800, 1200, 1600]) { hepsi.push(await andCut(forti.connect('dogru', opt()))); await sleep(wait); }
+    return { hepsi };
+  }],
   ['yanlis sifre: tek giris, sonra kilit', { GIRIS: 1 }, r => r.reason === 'refused' && /kabul etmedi/.test(r.error) && !free(), () => forti.connect('yanlis', opt())],
   ['ayni yanlis sifre tekrar: sunucuya hic gidilmez', {}, r => r.reason === 'locked' && !r.sent, () => forti.connect('yanlis', opt()), true],
   ['kod dogru: bir giris, bir kod', { GIRIS: 1, KOD: 1 }, r => cutOk(r) && free(), () => andCut(forti.connect('kodlu', opt({ onCode: async () => { await sleep(1500); return KOD; } })))],

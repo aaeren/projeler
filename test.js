@@ -442,7 +442,9 @@ function fakeForti(o = {}) {
       case 'sms': assert.match(a.after, /^13\d{16}$/); return o.sms || [];
       case 'mailmark': return ['eski'];
       case 'mail': assert.deepEqual(a.skip, ['eski']); assert.ok(Math.abs(a.after - Date.now()) < 60000); return o.mail || [];
-      case 'fill': view.User = a.user; view.PassLength = a.pass.length; return true;
+      case 'fill':
+        if (o.redraw-- > 0) { view.Tunnel = 'BETA'; view.User = ''; view.PassLength = 0; throw new Error('Kullanici ve sifre alana yazilamadi'); }
+        view.User = a.user; view.PassLength = a.pass.length; return true;
       case 'mark': return o.mark || { log: 10, alert: 5 };
       case 'read': return { ...view, ...(clicked && o.after ? o.after(sent) : {}) };
       case 'connect': assert.deepEqual(a, { tunnel: 'Ornek', user: 'a', length: 6 }); clicked = true; return true;
@@ -479,6 +481,15 @@ test('forti: supheli durumda Connect\'e hic basilmaz', async () => {
   fakeForti({ log: ['vpnstate=connected vpntunnel=Ornek'] }); await forti.connect('ornek');
   const sent = fakeForti({ print: 'bb' });
   assert.deepEqual([(await forti.connect('ornek')).reason, sent], ['cert', []]);
+});
+
+test('forti: ekran yazarken bastan cizilirse yeniden secilip yazilir, Connect yine bir kez', async () => {
+  await vpnProfile();
+  let sent = fakeForti({ redraw: 2, log: ['vpnstate=connected vpntunnel=Ornek'] });
+  assert.deepEqual([(await forti.connect('ornek')).ok, sent], [true, ['close', 'connect']]);
+  sent = fakeForti({ redraw: 99 });
+  const r = await forti.connect('ornek');
+  assert.deepEqual([r.reason, r.sent, sent], ['window', false, ['close']]);
 });
 
 test('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async () => {

@@ -57,18 +57,24 @@ async function openWindow(d, good, missing) {
   }
 }
 
-/** Kullaniciyi ve sifreyi yazar, ekrandan okuyup dogrular. Yeni acilan pencere alanlari bir kez daha bosaltabiliyor, o yuzden
- *  en cok uc kez yazar. Tutmazsa sifreyi ekranda birakmaz. */
+/** Baglantiyi secer, kullaniciyi ve sifreyi yazar, ekrandan okuyup dogrular. FortiClient ekranini bastan cizebiliyor (yeni acilan
+ *  pencerede, bir de baglanti kesildikten bir iki saniye sonra): yazilan silinir, alan tam yazarken ortadan kalkar. O yuzden en cok
+ *  dort kez dener. Connect'e basilmadikca sunucuya bir sey gitmez. Tutmazsa sifreyi ekranda birakmaz. */
 async function fillIn(d, v, pass) {
-  for (let i = 0; i < 3; i++) {
-    await d.send('fill', { user: v.user, pass });
-    await sleep(T.poll);
-    const w = await d.send('read');
-    if (w.Tunnel === v.tunnel && w.User === v.user && w.PassLength === pass.length) return;
-    if (w.Tunnel !== v.tunnel) break;
+  let picked = v.tunnel, why = '';
+  for (let i = 0; i < 4; i++) {
+    await sleep(T.poll * i);
+    try {
+      picked = await d.send('select', { name: v.tunnel });
+      if (picked !== v.tunnel) continue;
+      await d.send('fill', { user: v.user, pass });
+      await sleep(T.poll);
+      const w = await d.send('read');
+      if (w.Tunnel === v.tunnel && w.User === v.user && w.PassLength === pass.length) return;
+    } catch (e) { if (d.dead) throw e; why = ` (${e.message})`; }
   }
   await d.send('fill', { user: v.user, pass: '' }).catch(() => {});
-  throw new Stop('window', 'FortiClient ekranındaki bilgiler doğrulanamadı, bağlanılmadı');
+  throw new Stop('window', picked === v.tunnel ? `FortiClient ekranındaki bilgiler doğrulanamadı, bağlanılmadı${why}` : `FortiClient'ta "${v.tunnel}" seçilemedi, "${picked}" seçili kaldı`);
 }
 
 /** Giristen once sunucunun sertifikasi. Donen: ilk kez mi goruldu. */
@@ -144,8 +150,6 @@ async function connect(name, opt = {}) {
       if (x.Busy && ms > T.busy) throw new Stop('window', 'FortiClient şu an başka bir bağlantıyla uğraşıyor. Penceresini kontrol et.');
       return x.Login;
     }, 'FortiClient penceresinde bağlantı ekranı bulunamadı. Şifre gönderilmedi.');
-    const picked = await d.send('select', { name: v.tunnel });
-    if (picked !== v.tunnel) throw new Stop('window', `FortiClient'ta "${v.tunnel}" seçilemedi, "${picked}" seçili kaldı`);
     await fillIn(d, v, pass);
 
     // Bundan sonrasi: deneme kullanilmis sayilir.
