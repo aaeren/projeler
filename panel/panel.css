@@ -99,6 +99,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
 .top h1 { font-size: 21px; font-weight: 600; margin: 0; flex: 1; min-width: 140px; overflow-wrap: anywhere; }
 .info { margin: 0 0 22px; color: var(--muted); font-size: 13px; }
+.info.f { margin: -8px 0 0; }
 .info b { font-weight: 600; color: var(--ok); }
 .info b.off { color: var(--text); }
 .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }

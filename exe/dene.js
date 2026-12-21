@@ -104,17 +104,19 @@ async function arayuz() {
     await p.shot('2-sap');
 
     await p.ev('document.querySelector("[data-tab=vpn]").click()');
-    if (MAC) {   // otomatik giris yok: yalnizca programi acan dugme
+    if (MAC) {
       await p.until('document.querySelector(".split h1") && document.querySelector(".split h1").textContent === "deneme"', 'VPN sayfasi');
-      assert.strictEqual(await p.ev('!!document.querySelector(".connect")'), false, 'Baglan dugmesi olmamali');
       assert.match(await p.ev('document.querySelector(".info").textContent'), /Anahtar Zinciri/);
       await p.ev('document.querySelector("[aria-label=\'Şifreyi göster\']").click()');
       await p.until('document.querySelector("#f-password").placeholder === "gizli"', 'sifre Anahtar Zinciri ile acilir');
       assert(await p.ev(click('FortiClient aç')));
       await p.until('/FortiClient bu bilgisayarda bulunamadı/.test(document.querySelector("#toast").textContent)', 'program yok bildirimi');
+      const chip = v => p.ev(`document.querySelector('.chips [data-v="${v}"]').click()`);
+      await chip('sms');
+      assert.match(await p.ev('document.querySelector(".info.full").textContent'), /Metin Mesajı İletme/);
       await p.shot('3-vpn');
-      console.log('arayuz: tamam');
-      return;
+      await chip('');
+      assert.strictEqual(await p.ev('!!document.querySelector(".info.full")'), false, 'yonerge yalnizca SMS secilince');
     }
     await p.until('document.querySelector(".connect")', 'Baglan dugmesi');
     await p.ev('document.querySelector(".connect").click()');

@@ -37,15 +37,48 @@ Sonraki açılışlarda Finder'da `Projeler.command` dosyasına çift tıklayın
 | Konu | Mac'te |
 |---|---|
 | SAP GUI | SAP GUI for Java açılır (`/Applications/SAP Clients`, en yeni sürüm). Bağlantı `~/Library/Preferences/SAP/SAPGUILandscape.xml` dosyasından bulunur. Orada kayıt yoksa adresin portundan çıkarılır: 443**NN** ve 80**NN** için 32**NN**. Başka portta tahmin edilmez. |
-| SAP şifresi | SAP GUI'ye komut satırından verilir. İçinde `&`, `%`, `+`, `=`, `/`, boşluk, tırnak ya da Türkçe harf varsa verilmez, çünkü bozulup yanlış giriş sayılabilir. Panel bunu söyler, şifreyi panelden kopyalayıp yapıştırırsınız. |
-| VPN | **Otomatik giriş yok.** Düğme FortiClient, GlobalProtect ya da Check Point programını açar. Kullanıcı ve şifre panelden kopyalanabilir. |
+| SAP girişi | Panel önce sistemden tek seferlik giriş bileti alır (ADT servisi açık olmalı), SAP GUI şifre sormadan açılır ve şifreyi görmez. Sistem şifreyi kabul etmezse SAP GUI hiç açılmaz. Bilet alınamazsa şifre SAP GUI'ye komut satırından verilir. O durumda içinde `&`, `%`, `+`, `=`, `/`, boşluk, tırnak ya da Türkçe harf varsa verilmez, panelden kopyalayıp yapıştırırsınız. |
+| VPN | FortiClient ve Check Point'e otomatik girer ([aşağıda](#macte-vpn)). GlobalProtect'te düğme yalnızca programı açar. |
+| VPN kodu | iPhone'a gelen SMS kendiliğinden okunur ([aşağıda](#iphonea-gelen-kod)). |
 | VPN şifresi | `vpn.json` içinde AES-256-GCM ile şifreli durur. Anahtarı Anahtar Zinciri'ndeki **Projeler VPN** kaydıdır. Aynı Mac hesabında çalışan programlar bu kaydı okuyabilir. Windows'ta kaydedilen şifre Mac'te açılmaz, yeniden girilir. |
 | Durum ve günlük | `~/Library/Application Support/Projeler` |
 | Yok | Telefon bağlantısı, tek dosyalık uygulama, VS Code eklentisi (Mac'te denenmedi). |
 
-Mac sürümü GitHub'ın Mac makinelerinde (Apple ve Intel işlemci) sınanıyor. Orada gerçek SAP GUI ve VPN programı yok: SAP GUI'nin doğru komutla çağrıldığı sahte bir programla görüldü, **gerçek SAP GUI for Java ile giriş henüz denenmedi**. SAP GUI açılmazsa ayrıntı `~/Library/Logs/sapgui.log` dosyasındadır.
+### Mac'te VPN
 
-Denemek (gerçek ayarlara dokunmaz): `node --test test.js` ve `node exe/dene.js` (Node 22 ya da üstü ister).
+**FortiClient** (SSL VPN). Bir kez hazırlık ister:
+
+1. Bağlantıyı FortiClient'tan bir kez elle kurun. macOS ağ uzantısı ve VPN izinlerini o sırada sorar.
+2. Panelde **Bağlan**'a basın. macOS erişilebilirlik izni ister: Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik listesinde panelin söylediği adı (**Terminal** ya da **osascript**) açın. Panel izni görünce kendiliğinden devam eder.
+
+Bu izin geniştir: verdiğiniz addan çalışan her betik ekrandaki pencereleri okuyup kullanabilir. Vermek istemezseniz VPN'e elle bağlanın, panelin geri kalanı izinsiz çalışır. Tarayıcıdan giriş yapan (SSO) ve IPsec bağlantılarda otomatik giriş yoktur.
+
+**Check Point**. Panel programın komut satırını (`trac`) kullanır, aynı izin yalnızca kodu kendiliğinden okumak için gerekir. Bağlantı Check Point'te tanımlı olmalı. Program şifreyi sorarsa oraya yazılır. Sormayan sürümde komut satırından verilir, bağlanırken kısa bir süre aynı Mac'te çalışan programlar görebilir.
+
+[Aşağıdaki](#otomatik-bağlanma) kurallar Mac'te de geçerlidir: şifre ve kod birer kez gider, başarısız denemeden sonra sormadan yeniden denenmez, sertifika değişirse şifre gönderilmez.
+
+### iPhone'a gelen kod
+
+Kod SMS ile geliyorsa, iPhone SMS'leri Mac'e ilettiğinde panel kodu okuyup girer. Kablo gerekmez, bir kez ayarlanır:
+
+1. Mac'teki **Mesajlar**'a iPhone'daki Apple hesabıyla girin.
+2. iPhone'da Ayarlar > Uygulamalar > Mesajlar > **Metin Mesajı İletme** listesinde bu Mac'i açın.
+3. Mac'te Mesajlar'ın bildirimleri ve önizlemesi açık kalsın, bağlanırken Rahatsız Etmeyin kapalı olsun.
+
+Panel kodu ekranda beliren bildirimden okur, bunun için yukarıdaki erişilebilirlik izni gerekir. Bildirimleri açmak istemezseniz panelin çalıştığı programa **Tam Disk Erişimi** verebilirsiniz, o zaman kod Mesajlar'ın kendi kaydından okunur. İkisi de yoksa kodu elle yazarsınız. E-postayla gelen kod da bildirimi ekranda görünürse okunur.
+
+Yalnızca giriş başladıktan sonra gelen mesajlara bakılır, içerik hiçbir yere yazılmaz.
+
+### Mac'te ne denendi
+
+GitHub'ın Mac makinelerinde (Apple ve Intel işlemci) sınanıyor:
+
+- **FortiClient**: gerçek programla (7.4.3, macOS 26), sahte VPN sunucusuna karşı. Bağlanma, kesme, yanlış şifre, kod, bildirimden kod okuma, Türkçe harfli şifre ve ad, değişen sertifika.
+- **Check Point**: yalnızca programın taklidiyle. **Gerçek Check Point ile henüz denenmedi.**
+- **SAP GUI**: doğru dosya ve komutla açıldığı sahte bir programla görüldü. **Gerçek SAP GUI for Java ile giriş henüz denenmedi.** Açılmazsa ayrıntı `~/Library/Logs/sapgui.log` dosyasındadır.
+- **iPhone**: bildirim ve mesaj kaydı taklit edildi, gerçek bir iPhone ile henüz denenmedi.
+
+Kendiniz denemek için (gerçek ayarlara dokunmaz): `node --test test.js` ve `node exe/dene.js` (Node 22 ya da üstü ister).
 
 ## Neye erişir
 
@@ -88,7 +121,7 @@ Müşteri hesabı kilitlenmesin diye:
 - Deneme başarısız olursa aynı şifreyle yeniden denemeden önce sorar. Yeni şifre kaydedilince bu kilit kalkar.
 - Seçili bağlantı, kullanıcı adı ve şifre uzunluğu ekrandan doğrulanmadan Connect'e basılmaz.
 - FortiClient: sunucunun sertifikası ilk bağlantıda kaydedilir, programın sertifika uyarısı buna göre kendiliğinden onaylanır. Sertifika değişir ve yenisi doğrulanamazsa şifre gönderilmez, sorulur.
-- FortiClient: şifrede ğ, ş, ı, € gibi harf varsa gönderilmez, çünkü program otomatik girişte bunları bozuyor.
+- FortiClient (Windows): şifrede ğ, ş, ı, € gibi harf varsa gönderilmez, çünkü program otomatik girişte bunları bozuyor.
 
 Kayıtlar `%LOCALAPPDATA%\Projeler\vpn-durum.json` dosyasında: sertifikalar, kodu gönderenler ve başarısız son denemeler. Şifre burada yoktur.
 
@@ -110,6 +143,8 @@ Sonuç pencereden değil, programın `helpdesk.log` dosyasından okunur.
 `node deneme/checkpoint-dene.js` gerçek Check Point programını sahte sunucuya bağlar, 127.0.0.1 bağlantısını kendisi ekleyip siler (VPN bağlıyken başlamaz, 15 dakika sürer). Sahte sunucuda bağlantı gerçekten kurulur.
 
 FortiClient için: FortiClient'ta 127.0.0.1:10443 adresli **TEST** bağlantısı varken `node deneme/forti-dene.js`. Sahte sunucuyu kendisi açıp kapatır, sunucuya kaç giriş gittiğini sayar. Sahte sunucuda tünel kurulmaz, "bağlandı" satırı günlüğün bir kopyasına yazılarak denenir.
+
+Mac'te: `node deneme/forti-dene-mac.js`. Aynı adresle bir de **Işık VPN ğş** adlı bağlantı ister, burada tünel de kurulur. `node deneme/checkpoint-dene-mac.js` ise program istemez, taklidini kullanır.
 
 ## Telefon
 
@@ -149,6 +184,8 @@ Denemek (gerçek ayarlara ve VPN'e dokunmaz):
 | `cekirdek.js` | Ortak çekirdek: dosyalar, SAP GUI, VPN |
 | `eklenti.js`, `panel/` | VS Code paneli |
 | `mac.js` | Mac karşılıkları: Anahtar Zinciri, SAP GUI for Java, Finder, pano |
+| `vpn-mac.js`, `forti.jxa` | Mac'te FortiClient penceresi, macOS izinleri ve iPhone'dan gelen kod |
+| `checkpoint-mac.js`, `checkpoint.exp` | Mac'te Check Point'in komut satırı |
 | `Projeler.command` | Mac'te çift tıklayınca paneli açar |
 | `vpn.js` | Profilin programına göre doğru sürücüyü seçer |
 | `forti.js`, `checkpoint.js` | Bağlanma: kurallar ve kararlar |

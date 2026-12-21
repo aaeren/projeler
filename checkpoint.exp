@@ -1,0 +1,13 @@
+# trac'i bir uc birimde calistirir: sorularini ancak o zaman aninda yazar. Ekrana yazdigini standart ciktiya aktarir,
+# standart girdiden gelen satirlari ona yollar. Komutun parcalari ilk satirlardadir (bos satira kadar), komut satirinda gorunmez.
+set timeout -1
+log_user 0
+set cmd {}
+while {[gets stdin line] > 0} { lappend cmd $line }
+spawn -noecho {*}$cmd
+expect {
+  -i $spawn_id -re {.+} { puts -nonewline $expect_out(buffer); flush stdout; exp_continue }
+  -i $user_spawn_id -re {([^\n]*)\n} { send -i $spawn_id -- "$expect_out(1,string)\r"; exp_continue }
+  -i $spawn_id eof {}
+  -i $user_spawn_id eof {}
+}

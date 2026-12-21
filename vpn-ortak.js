@@ -1,4 +1,4 @@
-// VPN surucularinin (forti.js, checkpoint.js) ortak parcalari: deneme kaydi, tek baglanti kilidi, kod okuma, PowerShell surucusu.
+// VPN surucularinin (forti.js, checkpoint.js) ortak parcalari: deneme kaydi, tek baglanti kilidi, kod okuma, pencere surucusu.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -31,15 +31,16 @@ const list = v => [].concat(v || []);
 /** Baglanti disindaki sebeplerle vazgecme. reason panelin ne soracagini belirler. */
 class Stop extends Error { constructor(reason, message, more) { super(message); this.reason = reason; Object.assign(this, more); } }
 
-/** Pencereyi kullanan PowerShell surucusu. Satir satir JSON konusur. label: hata metinlerindeki program adi. */
+/** Pencereyi kullanan surucu: Windows'ta PowerShell (.ps1), Mac'te osascript (.jxa). Satir satir JSON konusur. label: hata metinlerindeki program adi. */
 class Driver {
   constructor(script, label) {
     this.label = label;
     const env = { ...process.env };
     // FortiClient da bir Electron programi: VS Code'un degiskenleri kalirsa pencere yerine node gibi acilir.
     for (const k of Object.keys(env)) if (/^(VSCODE_|ELECTRON_|NODE_OPTIONS)/i.test(k)) delete env[k];
-    const exe = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    this.p = spawn(exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, script)], { windowsHide: true, env });
+    const file = path.join(__dirname, script);
+    this.p = script.endsWith('.jxa') ? spawn('/usr/bin/osascript', ['-l', 'JavaScript', file], { env })
+      : spawn(path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true, env });
     this.queue = [];
     this.err = '';
     let buf = '';
@@ -129,7 +130,7 @@ async function messages(d, v, base) {
   return [...(['', 'sms'].includes(v.otp || '') ? await get('sms', { after: base.after }) : []), ...(['', 'mail'].includes(v.otp || '') ? await get('mail', { skip: base.mails, after: base.since }) : [])];
 }
 
-/** Klasik Outlook'un durumu: 'hazir', 'aciliyor', 'kapali', 'yok'. start: kapaliysa simge durumunda acar. */
+/** Klasik Outlook'un durumu: 'hazir', 'aciliyor', 'kapali', 'yok', 'mac' (orada mail okunmuyor). start: kapaliysa simge durumunda acar. */
 const outlookState = (d, start) => d.send('outlook', { start }).then(r => typeof r === 'string' ? r : 'yok', () => 'yok');
 /** Kod e-postayla gelecekse Outlook acik olmali: kapaliysa acar ve okunabilir olmasini en cok ms bekler.
  *  Acilamazsa baglanma yine surer, kod elle girilir. Donen: mailler okunabiliyor mu. */
@@ -137,7 +138,8 @@ async function outlook(d, ms, step) {
   let r = await outlookState(d, true);
   if (r === 'aciliyor') step('Outlook açılıyor, kod e-postayla gelecek');
   for (const t0 = Date.now(); r === 'aciliyor' && Date.now() - t0 < ms;) { await sleep(1000); r = await outlookState(d, false); }
-  if (r !== 'hazir') step(`${r === 'yok' ? 'Klasik Outlook bulunamadı' : 'Outlook zamanında açılmadı'}, e-postadaki kodu elle girmen gerekebilir`);
+  if (r === 'mac') step('Kod e-postayla gelecek. Bildirimi ekranda görünürse kendiliğinden okunur, yoksa elle gir');
+  else if (r !== 'hazir') step(`${r === 'yok' ? 'Klasik Outlook bulunamadı' : 'Outlook zamanında açılmadı'}, e-postadaki kodu elle girmen gerekebilir`);
   return r === 'hazir';
 }
 const fileTime = ms => String((BigInt(ms) + 11644473600000n) * 10000n);

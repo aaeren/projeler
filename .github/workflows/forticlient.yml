@@ -1,0 +1,31 @@
+# Mac'te otomatik girişi gerçek FortiClient ile dener. Karşısında sahte bir VPN sunucusu var, gerçek bir VPN'e bağlanılmaz.
+name: Mac FortiClient
+on:
+  push:
+    branches: [mac, main]
+    paths: ['forti.js', 'forti.jxa', 'vpn-mac.js', 'vpn-ortak.js', 'mac.js', 'cekirdek.js', 'deneme/forti*', 'deneme/pencere.jxa', '.github/workflows/forticlient.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dene:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      PROJELER_DENE_RESIM: ${{ github.workspace }}/ekran
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: FortiClient kurulumu
+        timeout-minutes: 7
+        run: bash deneme/forti-kur-mac.sh
+      - name: Giriş senaryoları
+        timeout-minutes: 10
+        run: node deneme/forti-dene-mac.js
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ekran-forticlient
+          path: ekran

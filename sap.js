@@ -11,7 +11,6 @@ const HELP = `Kullanım:
   node sap.js vpn <profil> [kod]        FortiClient ve Check Point'te bağlanır, öbürlerinde programı açar
   node sap.js vpn-kod <profil> <kod>    kod bekleyen bağlantıya kodu verir
   node sap.js vpn-kes                   bağlı VPN'i keser
-  Mac'te VPN'e otomatik giriş yok: vpn <profil> yalnızca programı açar
 
   vpn --yine         başarısız denemeden sonra aynı şifreyle bir kez daha dener (yalnızca kullanıcı onaylarsa)
   vpn --sertifika    değişen sunucu sertifikasını kabul eder (yalnızca kullanıcı onaylarsa)`;

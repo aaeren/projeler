@@ -1,0 +1,248 @@
+// FortiClient penceresini okuyup kullanan Mac surucusu, forti.ps1'in karsiligi. Karar vermez, kararlar forti.js icindedir.
+// Standart girdiden satir satir JSON komut okur, her birine bir satir JSON yazar:  osascript -l JavaScript forti.jxa
+// Fare ve klavye kullanmaz: alanlar macOS'un Erisilebilirlik arayuzuyle doldurulur. Dosya yalnizca ASCII olmali.
+//
+// Gercek programla gorulenler (FortiClient 7.4.3, macOS 26):
+//  - Sayfadaki ogelerin kalici kimlikleri var (vpn-username gibi). Kimligi olmayan surumde gorunen adla aranir.
+//  - Kod, hata ve sertifika kutulari ayri bir programin, FortiTray'in pencereleridir. Dugmeler macOS'un diline gore degisir,
+//    o yuzden adlariyla degil varsayilan dugme ve vazgecme dugmesi olarak taninirlar.
+ObjC.import('ApplicationServices');
+ObjC.import('AppKit');
+ObjC.import('CoreGraphics');
+ObjC.bindFunction('AXIsProcessTrustedWithOptions', ['bool', ['id']]);
+ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
+ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['id', 'id', 'id *']]);
+ObjC.bindFunction('AXUIElementSetAttributeValue', ['int', ['id', 'id', 'id']]);
+ObjC.bindFunction('AXUIElementPerformAction', ['int', ['id', 'id']]);
+ObjC.bindFunction('AXUIElementSetMessagingTimeout', ['int', ['id', 'float']]);
+ObjC.bindFunction('responsibility_get_pid_responsible_for_pid', ['int', ['int']]);
+ObjC.bindFunction('getpid', ['int', []]);
+ObjC.bindFunction('CGWindowListCopyWindowInfo', ['id', ['int', 'int']]);
+ObjC.bindFunction('CFRelease', ['void', ['id']]);
+
+// ------------------------------------------------------------------ pencere agaci
+
+const attr = (el, name) => { const r = Ref(); return $.AXUIElementCopyAttributeValue(el, $(name), r) !== 0 ? undefined : r[0]; };
+const plain = (el, name) => { const v = attr(el, name); if (v === undefined) return undefined; try { return ObjC.deepUnwrap(v); } catch (e) { return undefined; } };
+const text = (el, name) => { const v = plain(el, name); return typeof v === 'string' ? v : ''; };
+const array = v => { const l = []; if (v !== undefined) for (let i = 0; i < Number(v.count); i++) l.push(v.objectAtIndex(i)); return l; };
+const set = (el, name, v) => $.AXUIElementSetAttributeValue(el, $(name), v);
+function press(el, what) { const r = $.AXUIElementPerformAction(el, $('AXPress')); if (r !== 0) throw new Error(what + ' dugmesine basilamadi (' + r + ')'); }
+
+/** Penceresi olan programin erisilebilirlik ogesi; yoksa null. Numarasi ekrandaki pencerelerin listesinden alinir: NSWorkspace'in
+ *  listesi bu surecte tazelenmiyor, program kapanip acilinca eski numarayi veriyor. */
+function program(name) {
+  const l = $.CGWindowListCopyWindowInfo(0, 0);
+  let pid = 0;
+  for (let i = 0; !pid && i < Number(l.count); i++) if (ObjC.unwrap(l.objectAtIndex(i).objectForKey('kCGWindowOwnerName')) === name) pid = ObjC.unwrap(l.objectAtIndex(i).objectForKey('kCGWindowOwnerPID'));
+  $.CFRelease(l);
+  if (!pid) return null;
+  const el = $.AXUIElementCreateApplication(pid);
+  $.AXUIElementSetMessagingTimeout(el, 4);
+  return el;
+}
+const windows = app => (app ? array(attr(app, 'AXWindows')) : []);
+
+function walk(el, list, web, depth) {
+  if (depth > 60 || list.length > 1500) return list;
+  const role = text(el, 'AXRole');
+  list.push({ el, role, web, depth, id: web ? text(el, 'AXDOMIdentifier') : '', name: text(el, 'AXTitle') || text(el, 'AXDescription'), value: text(el, 'AXValue') });
+  for (const k of array(attr(el, 'AXChildren'))) walk(k, list, web || role === 'AXWebArea', depth + 1);
+  return list;
+}
+
+// ------------------------------------------------------------------ FortiClient penceresi
+
+function page() {
+  const app = program('FortiClient');
+  // Electron sayfasini ancak bu istenince okutur. Program her acildiginda sifirlanir.
+  if (app) set(app, 'AXManualAccessibility', $.NSNumber.numberWithBool(true));
+  // Acilirken bir an iki pencere gorunebiliyor: baglanti ekrani olan alinir.
+  const lists = windows(app).map(w => walk(w, [], false, 0));
+  return { open: lists.length > 0, list: lists.find(l => l.some(n => n.role === 'AXPopUpButton') || connected(l)) || lists[0] || [] };
+}
+
+const PART = {
+  vpn: ['vpn-connection', 'AXPopUpButton', 'VPN Name'], user: ['vpn-username', 'AXTextField', 'Username'], pass: ['vpn-password', 'AXTextField', 'Password'],
+  connect: ['vpn-connect-button', 'AXButton', 'Connect'], cancel: ['vpn-connecting-disconnect-button', 'AXButton', 'Disconnect'], cut: ['vpn-disconnect-button', 'AXButton', 'Disconnect'],
+};
+/** Birden cok aday varsa hicbirini secmez. */
+function part(list, key) {
+  const id = PART[key][0], role = PART[key][1], name = PART[key][2];
+  const exact = list.filter(n => n.role === role && n.id === id);
+  const l = exact.length ? exact : list.filter(n => n.web && n.role === role && n.name === name && !n.id);
+  return l.length === 1 ? l[0] : null;
+}
+/** Verilen kimlikli kutunun icindeki ilk yazi. */
+function inside(list, id) {
+  const i = list.findIndex(n => n.id === id);
+  if (i < 0) return '';
+  for (let k = i + 1; k < list.length && list[k].depth > list[i].depth; k++) if (list[k].role === 'AXStaticText' && list[k].value) return list[k].value;
+  return '';
+}
+const connected = list => list.some(n => n.id === 'vpn-connected' || (n.web && !n.id && n.role === 'AXStaticText' && n.value === 'VPN Connected'));
+
+// ------------------------------------------------------------------ FortiTray'in kutulari
+
+/** [{ kind: 'code' | 'cert' | 'notice', text, ok, cancel, field }] */
+function boxes() {
+  const out = [];
+  for (const w of windows(program('FortiTray'))) {
+    const list = walk(w, [], false, 0), sheet = list.find(n => n.role === 'AXSheet');
+    const box = sheet ? sheet.el : w, ok = attr(box, 'AXDefaultButton'), cancel = attr(box, 'AXCancelButton');
+    const field = list.find(n => n.role === 'AXTextField' || n.role === 'AXSecureTextField'), area = list.find(n => n.role === 'AXTextArea' && n.value);
+    const texts = list.filter(n => n.role === 'AXStaticText' && n.value && n.value !== text(w, 'AXTitle')).map(n => n.value);
+    if (ok === undefined) continue;   // "Permission required for VPN": izin verildikten sonra da acik kalabiliyor
+    if (field) out.push({ kind: 'code', text: texts.filter(t => t !== 'Code').join(' ') || texts.join(' ') || 'Code', ok, cancel, field: field.el });
+    // Taninmayan sunucu uyarisinda sertifikayi gosterme ve yardim dugmeleri de vardir. Baska bir soru onaylanmaz.
+    else if (cancel !== undefined) { if (list.filter(n => n.role === 'AXButton').length >= 4) out.push({ kind: 'cert', text: texts.join(' '), ok, cancel }); }
+    else out.push({ kind: 'notice', text: area ? area.value : texts.join(' ') || '?', ok });
+  }
+  return out;
+}
+const box = kind => boxes().find(b => b.kind === kind);
+
+// ------------------------------------------------------------------ komutlar
+
+function see(p) {
+  const l = p.list, vpn = part(l, 'vpn'), user = part(l, 'user'), pass = part(l, 'pass');
+  return {
+    Open: p.open, Page: l.some(n => n.web && (n.id || n.role === 'AXStaticText')),
+    Tunnel: vpn ? vpn.value : '', User: user ? user.value : '', PassLength: pass ? pass.value.length : 0,
+    Login: !!(vpn && user && pass && part(l, 'connect')) && plain(user.el, 'AXEnabled') !== false,
+    Busy: !!(part(l, 'cancel') || part(l, 'cut')), Connected: connected(l) ? inside(l, 'vpn-connected-name') || '?' : '',
+  };
+}
+
+let clicked = false, answered = false;
+const steps = {
+  /** ask: macOS'un izin penceresini de acar ve programi listeye ekler. who: iznin adina yazilacagi program. */
+  trust(q) {
+    const me = $.getpid(), pid = $.responsibility_get_pid_responsible_for_pid(me), a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
+    const known = a && !(a.isNil && a.isNil());
+    return { trusted: $.AXIsProcessTrustedWithOptions($({ AXTrustedCheckOptionPrompt: !!q.ask })), pid, who: pid === me ? 'osascript' : known ? ObjC.unwrap(a.localizedName) : '' };
+  },
+  read() {
+    const v = see(page()), b = boxes(), of = k => (b.find(x => x.kind === k) || { text: '' }).text;
+    return Object.assign(v, { Prompt: of('code'), Notice: of('notice'), Cert: b.some(x => x.kind === 'cert') });
+  },
+  window: () => windows(program('FortiClient')).length > 0,
+  /** Pencereyi kapatma dugmesiyle kapatir. Kurulu baglantiyi kesmez, yarida kalmis bir girisi once iptal eder:
+   *  pencere kapansa da FortiTray'in kod kutusu acik kalir ve yeni pencere yine "baglaniyor" gorunur. */
+  close() {
+    if (box('code') || box('cert') || part(page().list, 'cancel')) {
+      steps.stop();
+      for (let i = 0; i < 20; i++) { delay(0.2); if (!part(page().list, 'cancel') && !box('code')) break; }
+    }
+    for (const w of windows(program('FortiClient'))) { const b = attr(w, 'AXCloseButton'); if (b !== undefined) press(b, 'Kapatma'); }
+    for (let i = 0; i < 40; i++) { delay(0.15); if (!steps.window()) return true; }
+    return false;
+  },
+  select(q) {
+    const list = () => part(page().list, 'vpn');
+    let c = list();
+    if (!c) throw new Error('VPN listesi bulunamadi');
+    if (c.value === q.name) return c.value;
+    press(c.el, 'VPN listesi');
+    for (let i = 0; i < 14; i++) {
+      delay(0.25);
+      const l = page().list, m = l.findIndex(n => n.role === 'AXMenu');
+      if (m < 0 || i < 1) continue;   // liste acilirken yapilan secim islenmiyor
+      // Ayni liste sayfada ikinci kez, gizli olarak da bulunur: ilki acilandir.
+      const hits = [];
+      for (let k = m + 1; k < l.length && l[k].depth > l[m].depth; k++) if (l[k].role === 'AXMenuItem' && (l[k].name || l[k].value) === q.name) hits.push(l[k]);
+      if (hits.length !== 1) continue;
+      press(hits[0].el, 'Liste');
+      break;
+    }
+    for (let i = 0; i < 12; i++) { delay(0.15); c = list(); if (c && c.value === q.name) break; }
+    return c ? c.value : '';
+  },
+  fill(q) {
+    const l = page().list, user = part(l, 'user'), pass = part(l, 'pass');
+    if (!user || !pass) throw new Error('Kullanici ve sifre alani bulunamadi');
+    if (set(user.el, 'AXValue', $(q.user)) !== 0 || set(pass.el, 'AXValue', $(q.pass)) !== 0) throw new Error('Kullanici ve sifre alana yazilamadi');
+    return true;
+  },
+  /** Ekrandaki her sey beklenenle birebir ayniysa Connect'e basar. Bir surucu omru boyunca yalnizca bir kez basar. */
+  connect(q) {
+    if (clicked) throw new Error('Bu calismada zaten bir kez baglanildi');
+    const p = page(), v = see(p);
+    if (!v.Login || v.Busy || v.Tunnel !== q.tunnel || v.User !== q.user || v.PassLength !== q.length) throw new Error('Ekrandaki bilgiler beklenenle ayni degil');
+    clicked = true;
+    press(part(p.list, 'connect').el, 'Connect');
+    return true;
+  },
+  answer(q) {
+    if (answered) throw new Error('Bu calismada zaten bir kod gonderildi');
+    const b = box('code');
+    if (!b) throw new Error('Kod alani bulunamadi');
+    if (set(b.field, 'AXValue', $(q.code)) !== 0) throw new Error('Kod alana yazilamadi');
+    delay(0.25);
+    answered = true;
+    press(b.ok, 'Kod');
+    return true;
+  },
+  cert() { const b = box('cert'); if (b) press(b.ok, 'Sertifika'); return !!b; },
+  dismiss() { const b = box('notice'); if (b) press(b.ok, 'Hata kutusu'); return !!b; },
+  /** Suren girisi iptal eder ('Cancel') ya da baglantiyi keser ('Disconnect'). */
+  stop() {
+    const b = box('code') || box('cert');
+    if (b && b.cancel !== undefined) { press(b.cancel, 'Vazgecme'); return 'Cancel'; }
+    const l = page().list, d = part(l, 'cancel') || part(l, 'cut');
+    if (!d) return '';
+    press(d.el, 'Disconnect');
+    return connected(l) ? 'Disconnect' : 'Cancel';
+  },
+  /** Ekranda duran bildirimler. Mesajlar, iPhone Yansitma ya da Mail'in gosterdigi kod buradan okunur, ek izin gerekmez. */
+  banners() {
+    const l = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.notificationcenterui'), out = [];
+    if (!Number(l.count)) return out;
+    const app = $.AXUIElementCreateApplication(l.objectAtIndex(0).processIdentifier);
+    $.AXUIElementSetMessagingTimeout(app, 2);
+    for (const w of windows(app)) {
+      const list = walk(w, [], false, 0);
+      for (let i = 0; i < list.length; i++) {
+        if (!/^AXNotificationCenter(Banner|Alert)(Stack)?$/.test(text(list[i].el, 'AXSubrole'))) continue;
+        const t = [];
+        for (let k = i + 1; k < list.length && list[k].depth > list[i].depth; k++) if (list[k].role === 'AXStaticText' && list[k].value) t.push(list[k].value);
+        if (t.length > 1) out.push({ title: t[0], text: t.slice(1).join('\n') });
+      }
+    }
+    return out;
+  },
+  /** FortiClient'in profil dosyasi. type 0: SSL VPN. sso: giris tarayicidan yapilir. */
+  profiles(q) {
+    const d = $.NSDictionary.dictionaryWithContentsOfFile($(q.file)), p = d && !(d.isNil && d.isNil()) ? ObjC.deepUnwrap(d.objectForKey($('Profiles'))) : null;
+    return Object.keys(p || {}).map(k => ({ name: String(p[k].Name || k), server: String(p[k].Server || ''), port: Number(p[k].ServerPort) || 443, type: Number(p[k].VpnType) || 0, sso: !!Number(p[k].SSOEnabled) }));
+  },
+};
+
+function reply(o) {
+  const j = JSON.stringify(o).replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  $.NSFileHandle.fileHandleWithStandardOutput.writeData($(j + '\n').dataUsingEncoding(4));
+}
+
+function run() {
+  const input = $.NSFileHandle.fileHandleWithStandardInput;
+  let buf = '';
+  reply({ ready: true });
+  for (;;) {
+    const i = buf.indexOf('\n');
+    if (i < 0) {
+      const d = input.availableData;
+      if (!Number(d.length)) return;
+      buf += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(d, 4));
+      continue;
+    }
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line) continue;
+    try {
+      const q = JSON.parse(line), f = steps[q.cmd];
+      if (!f) throw new Error('bilinmeyen komut ' + q.cmd);
+      const r = f(q);
+      reply({ ok: true, result: r === undefined ? null : r });
+    } catch (e) { reply({ ok: false, error: e.message }); }
+  }
+}

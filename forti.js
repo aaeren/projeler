@@ -1,4 +1,4 @@
-// FortiClient ile otomatik baglanma. Pencereyi forti.ps1 kullanir, butun kararlar buradadir.
+// FortiClient ile otomatik baglanma. Pencereyi Windows'ta forti.ps1, Mac'te vpn-mac.js ve forti.jxa kullanir, butun kararlar buradadir.
 //
 // Musteri hesabini kilitlememek icin kurallar:
 //  - Bir calismada Connect'e en fazla bir kez basilir, sifre ve kod birer kez gider. Kendiliginden tekrar yoktur.
@@ -8,13 +8,15 @@
 'use strict';
 const c = require('./cekirdek.js');
 const o = require('./vpn-ortak.js');
+const { MAC } = require('./mac.js');
 const { sleep, read, write, update, list, Stop, RUN, CODE, lock, unlock, messages, pickCode, goodCode } = o;
 
 const T = { poll: 400, open: 30000, blind: 3000, busy: 3000, login: 60000, code: 180000, idle: 12000, alert: 5000, back: 8000, reach: 12000, outlook: 60000, ...JSON.parse(process.env.PROJELER_VPN_SURE || '{}') };
 
 // ------------------------------------------------------------------ surucu
 
-let makeDriver = () => new o.Driver('forti.ps1', 'FortiClient');
+/** Mac surucusunun prepare() adimi da var: macOS'un izinleri. */
+let makeDriver = () => (MAC ? new (require('./vpn-mac.js').FortiMac)() : new o.Driver('forti.ps1', 'FortiClient'));
 
 // ------------------------------------------------------------------ yardimcilar
 
@@ -35,7 +37,7 @@ const isFail = t => /connection failed/i.test(t);
 
 function reasonText(msg) {
   const code = (/\((-?\d+)\)\s*$/.exec(msg) || [])[1];
-  if (code === '-12' || /user name or password|permission denied/i.test(msg)) return 'Sunucu kullanıcı adını ya da şifreyi kabul etmedi';
+  if (code === '-12' || /user name or password|permission denied|insufficient credential/i.test(msg)) return 'Sunucu kullanıcı adını ya da şifreyi kabul etmedi';
   if (code === '-14' || code === '1' || /unreachable/i.test(msg)) return `Sunucu bağlantıyı reddetti ya da cevap vermedi (FortiClient: ${code || msg})`;
   return msg ? `FortiClient: ${msg}` : 'FortiClient bağlanamadığını bildirdi';
 }
@@ -53,6 +55,20 @@ async function openWindow(d, good, missing) {
     if (blind && !ours && Date.now() - blind > T.blind) { await d.send('close'); ours = await d.send('open'); blind = 0; }
     if (Date.now() - t0 > T.open) throw new Stop('window', w.Open && !w.Page ? 'FortiClient penceresi açıldı ama içi okunamadı. Şifre gönderilmedi.' : missing);
   }
+}
+
+/** Kullaniciyi ve sifreyi yazar, ekrandan okuyup dogrular. Yeni acilan pencere alanlari bir kez daha bosaltabiliyor, o yuzden
+ *  en cok uc kez yazar. Tutmazsa sifreyi ekranda birakmaz. */
+async function fillIn(d, v, pass) {
+  for (let i = 0; i < 3; i++) {
+    await d.send('fill', { user: v.user, pass });
+    await sleep(T.poll);
+    const w = await d.send('read');
+    if (w.Tunnel === v.tunnel && w.User === v.user && w.PassLength === pass.length) return;
+    if (w.Tunnel !== v.tunnel) break;
+  }
+  await d.send('fill', { user: v.user, pass: '' }).catch(() => {});
+  throw new Stop('window', 'FortiClient ekranındaki bilgiler doğrulanamadı, bağlanılmadı');
 }
 
 /** Giristen once sunucunun sertifikasi. Donen: ilk kez mi goruldu. */
@@ -92,13 +108,15 @@ async function connect(name, opt = {}) {
   try {
     v = o.profile(name, 'forticlient');
     const pass = await c.unprotect(v.passwordEnc);
-    for (const [what, s] of [['Kullanıcı adında', v.user], ['Şifrede', pass]]) {
+    // Mac'teki FortiClient bu harfleri dogru yolluyor.
+    if (!MAC) for (const [what, s] of [['Kullanıcı adında', v.user], ['Şifrede', pass]]) {
       if (!/^[\x20-\x7e]+$/.test(s)) throw new Stop('letters', `${what} ğ, ş, ı, € gibi harfler var. FortiClient bunları otomatik girişte bozuyor, yanlış şifre gitmesin diye gönderilmedi. Bu bağlantıya elle girmen gerekiyor.`);
     }
     lock(v.name); locked = true;
     d = makeDriver();
 
     step('FortiClient hazırlanıyor');
+    if (d.prepare) await d.prepare(step);
     const t = await d.send('tunnel', { name: v.tunnel });
     if (!t.found) throw new Stop('profile', `FortiClient'ta "${v.tunnel}" adında bir bağlantı yok`);
     const up = await current(d);
@@ -128,13 +146,7 @@ async function connect(name, opt = {}) {
     }, 'FortiClient penceresinde bağlantı ekranı bulunamadı. Şifre gönderilmedi.');
     const picked = await d.send('select', { name: v.tunnel });
     if (picked !== v.tunnel) throw new Stop('window', `FortiClient'ta "${v.tunnel}" seçilemedi, "${picked}" seçili kaldı`);
-    await d.send('fill', { user: v.user, pass });
-    await sleep(T.poll);
-    w = await d.send('read');
-    if (w.Tunnel !== v.tunnel || w.User !== v.user || w.PassLength !== pass.length) {
-      await d.send('fill', { user: w.User || '', pass: '' }).catch(() => {});
-      throw new Stop('window', 'FortiClient ekranındaki bilgiler doğrulanamadı, bağlanılmadı');
-    }
+    await fillIn(d, v, pass);
 
     // Bundan sonrasi: deneme kullanilmis sayilir.
     if (v.otp === 'mail') await o.outlook(d, T.outlook, step);
@@ -150,11 +162,15 @@ async function connect(name, opt = {}) {
     note('sonuç alınamadan yarıda kaldı');
     step('Bağlanıyor');
     sent = true;
-    try { await d.send('connect', { tunnel: v.tunnel, user: v.user, length: pass.length }); } catch (e) {
-      if (!/Ekrandaki bilgiler/.test(e.message)) throw e;
-      sent = false;   // dugmeye basilmadi
-      update(s => { if (last) s.attempts[key] = last; else delete s.attempts[key]; });
-      throw new Stop('window', 'FortiClient ekranı son anda değişti, bağlanılmadı');
+    for (let again = 2; ; again--) {
+      try { await d.send('connect', { tunnel: v.tunnel, user: v.user, length: pass.length }); break; } catch (e) {
+        if (!/Ekrandaki bilgiler/.test(e.message)) throw e;
+        // Dugmeye basilmadi: alanlar yeniden doldurulabilir.
+        if (again && await fillIn(d, v, pass).then(() => true, () => false)) continue;
+        sent = false;
+        update(s => { if (last) s.attempts[key] = last; else delete s.attempts[key]; });
+        throw new Stop('window', 'FortiClient ekranı son anda değişti, bağlanılmadı');
+      }
     }
 
     const r = await watch(d, v, base, opt, step);
@@ -259,6 +275,8 @@ async function disconnect() {
   try {
     lock('VPN kesme'); locked = true;
     d = makeDriver();
+    if (!await d.send('up')) return { ok: true, already: true };
+    if (d.prepare) await d.prepare();
     const up = await current(d);
     if (!up) return { ok: true, already: true };
     await openWindow(d, async () => await d.send('stop') === 'Disconnect', 'FortiClient penceresinde Disconnect düğmesi bulunamadı');

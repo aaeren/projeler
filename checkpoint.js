@@ -1,4 +1,5 @@
-// Check Point ile otomatik baglanma. Pencereyi checkpoint.ps1 kullanir, butun kararlar buradadir.
+// Check Point ile otomatik baglanma. Pencereyi Windows'ta checkpoint.ps1 kullanir, Mac'te checkpoint-mac.js programin komut satirini.
+// Butun kararlar buradadir.
 //
 // Kurallar programin huylarindan cikar (hepsi gercek programla, deneme/checkpoint-sunucu.js'e karsi gorulmustur):
 //  - Kod 70 saniyede girilmezse ya da sunucu koparsa program her 60 saniyede bir KENDISI yeniden girer. Her giris yeni SMS demektir
@@ -14,6 +15,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const c = require('./cekirdek.js');
 const o = require('./vpn-ortak.js');
+const { MAC } = require('./mac.js');
 const { sleep, update, Stop } = o;
 
 const DIR = 'C:\\Program Files (x86)\\CheckPoint\\Endpoint Connect';
@@ -29,7 +31,7 @@ const real = {
   size: () => fs.statSync(LOG).size,
   since: n => { const b = fs.readFileSync(LOG); return b.subarray(b.length < n ? 0 : n).toString('latin1'); },   // kuculduyse gunluk yenilenmistir
 };
-let cp = real;
+let cp = MAC ? require('./checkpoint-mac.js') : real;
 
 // ------------------------------------------------------------------ yardimcilar
 
@@ -110,7 +112,7 @@ async function connect(name, opt = {}) {
     const last = update(s => s.attempts[key]);
     if (last && last.enc === enc && !opt.force) throw new Stop('locked', o.lockedText(last));
 
-    m = cp.messages();
+    m = cp.messages(v.otp);
     // Kod e-postayla gelecek: Outlook kapaliysa simdiden acilmaya baslasin, giristen once hazir olmasi beklenir.
     if (v.otp === 'mail') await o.outlookState(m, true);
     d = cp.window();

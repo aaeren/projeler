@@ -12,7 +12,7 @@
   "main": "./eklenti.js",
   "activationEvents": ["onStartupFinished"],
   "capabilities": { "untrustedWorkspaces": { "supported": true }, "virtualWorkspaces": true },
-  "files": ["eklenti.js", "cekirdek.js", "mac.js", "vpn.js", "vpn-ortak.js", "forti.js", "forti.ps1", "checkpoint.js", "checkpoint.ps1", "telefon.js", "liste.js", "panel/**", "simge.png", "simge.svg"],
+  "files": ["eklenti.js", "cekirdek.js", "mac.js", "vpn.js", "vpn-ortak.js", "vpn-mac.js", "forti.js", "forti.ps1", "forti.jxa", "checkpoint.js", "checkpoint-mac.js", "checkpoint.ps1", "checkpoint.exp", "telefon.js", "liste.js", "panel/**", "simge.png", "simge.svg"],
   "contributes": {
     "commands": [
       { "command": "projeler.ac", "title": "Projeler: Paneli aç", "icon": "$(dashboard)" },

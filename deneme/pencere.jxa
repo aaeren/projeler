@@ -1,0 +1,51 @@
+// CI hazirliginda baska programlarin pencerelerindeki dugmelere basar, alanlara yazar.
+//   osascript -l JavaScript pencere.jxa <program adi ya da kimligi> <adim>...
+// adim: bas:<ad ya da #kimlik> | yaz:<#kimlik>:<deger> | sonra:<yazi>:<rol>:<ad> (o yazidan sonraki ilk oge) | dok
+// Her adim ogesini en cok 25 saniye bekler, bulamazsa cikis kodu 1 olur.
+ObjC.import('ApplicationServices');
+ObjC.import('AppKit');
+ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
+ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['id', 'id', 'id *']]);
+ObjC.bindFunction('AXUIElementSetAttributeValue', ['int', ['id', 'id', 'id']]);
+ObjC.bindFunction('AXUIElementPerformAction', ['int', ['id', 'id']]);
+const attr = (el, n) => { const r = Ref(); return $.AXUIElementCopyAttributeValue(el, $(n), r) !== 0 ? undefined : r[0]; };
+const text = (el, n) => { const v = attr(el, n); if (v === undefined) return ''; try { const u = ObjC.deepUnwrap(v); return ['string', 'number'].includes(typeof u) ? String(u) : ''; } catch (e) { return ''; } };
+const array = v => { const l = []; if (v !== undefined) for (let i = 0; i < Number(v.count); i++) l.push(v.objectAtIndex(i)); return l; };
+
+function nodes(name) {
+  const apps = $.NSWorkspace.sharedWorkspace.runningApplications, out = [];
+  const walk = (el, d) => {
+    if (d > 60 || out.length > 2500) return;
+    out.push({ el, d, role: text(el, 'AXRole'), names: ['AXTitle', 'AXDescription', 'AXValue'].map(k => text(el, k)), ids: ['AXDOMIdentifier', 'AXIdentifier'].map(k => text(el, k)) });
+    for (const k of array(attr(el, 'AXChildren'))) walk(k, d + 1);
+  };
+  for (let i = 0; i < Number(apps.count); i++) {
+    const a = apps.objectAtIndex(i);
+    if (ObjC.unwrap(a.localizedName) !== name && ObjC.unwrap(a.bundleIdentifier) !== name) continue;
+    const app = $.AXUIElementCreateApplication(a.processIdentifier);
+    $.AXUIElementSetAttributeValue(app, $('AXManualAccessibility'), $.NSNumber.numberWithBool(true));
+    for (const w of array(attr(app, 'AXWindows'))) walk(w, 0);
+  }
+  return out;
+}
+
+function run(argv) {
+  const log = [];
+  for (const step of argv.slice(1)) {
+    const [kind, a, b, c] = step.split(':');
+    if (kind === 'dok') { for (const n of nodes(argv[0])) if (n.role !== 'AXGroup' || n.ids[0]) log.push(' '.repeat(Math.min(n.d, 20)) + [n.role, ...n.names, ...n.ids].filter(Boolean).join(' | ').slice(0, 200)); continue; }
+    let hit = null;
+    for (const t0 = Date.now(); !hit && Date.now() - t0 < 25000; delay(0.3)) {
+      const l = nodes(argv[0]);
+      if (kind === 'sonra') { const i = l.findIndex(n => n.names.includes(a)); hit = i < 0 ? null : l.slice(i + 1).find(n => n.role === b && (!c || n.names.includes(c))); }
+      else if (a.startsWith('#')) hit = l.find(n => n.ids.includes(a.slice(1)));
+      else hit = l.find(n => n.names.includes(a) && /Button|Link|CheckBox|MenuItem/.test(n.role));
+    }
+    if (!hit) throw new Error(`bulunamadi: ${step}\n${log.join('\n')}`);
+    const r = kind === 'yaz' ? $.AXUIElementSetAttributeValue(hit.el, $('AXValue'), $(b)) : $.AXUIElementPerformAction(hit.el, $('AXPress'));
+    if (r !== 0) throw new Error(`${step}: ${r}`);
+    log.push(`${step} tamam`);
+    delay(0.4);
+  }
+  return log.join('\n');
+}

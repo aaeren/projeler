@@ -264,24 +264,25 @@ const vpnsOf = system => {
   catch { return []; }
 };
 
-/** Programin kendisi baglanabilir mi: FortiClient ya da Check Point ve sifresi kayitli. Mac'te otomatik giris yok. */
-const canConnect = v => !MAC && ['forticlient', 'checkpoint'].includes(v.type) && !!v.hasPassword && !!v.user;
+/** Programin kendisi baglanabilir mi: FortiClient ya da Check Point ve sifresi kayitli. */
+const canConnect = v => ['forticlient', 'checkpoint'].includes(v.type) && !!v.hasPassword && !!v.user;
 
 const slug = s => fold(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 let clientCache = null;
 
-/** FortiClient ve GlobalProtect'te zaten tanimli baglantilar. */
+/** FortiClient ve GlobalProtect'te zaten tanimli baglantilar (Mac'te yalnizca FortiClient). */
 async function vpnClients() {
   if (env.SAP_PANEL_VPN_LISTE) return JSON.parse(env.SAP_PANEL_VPN_LISTE);
-  if (MAC) return [];
+  const failed = () => { clientCache = null; return []; };
+  if (!clientCache && MAC) clientCache = mac.fortiProfiles().then(l => l.map(p => ({ type: 'forticlient', tunnel: p.name, site: `${p.server}:${p.port}` })), failed);
   if (!clientCache) {
     clientCache = powershell(`
 $l = @()
 Get-ChildItem 'HKLM:\\SOFTWARE\\Fortinet\\FortiClient\\Sslvpn\\Tunnels','HKLM:\\SOFTWARE\\Fortinet\\FortiClient\\IPSec\\Tunnels' -ErrorAction SilentlyContinue | ForEach-Object { $l += @{ type='forticlient'; tunnel=$_.PSChildName; site=[string]$_.GetValue('Server') } }
 Get-ChildItem 'HKCU:\\Software\\Palo Alto Networks\\GlobalProtect\\Settings' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '\\.' } | ForEach-Object { $l += @{ type='globalprotect'; tunnel=''; site=$_.PSChildName } }
 [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json @($l) -Compress)))
-exit 0`).then(b => JSON.parse(Buffer.from(b, 'base64').toString('utf8') || '[]'), () => { clientCache = null; return []; });
+exit 0`).then(b => JSON.parse(Buffer.from(b, 'base64').toString('utf8') || '[]'), failed);
   }
   return clientCache;
 }

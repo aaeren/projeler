@@ -13,7 +13,6 @@ const w = (p, v) => { const f = path.join(T, p); fs.mkdirSync(path.dirname(f), {
 const r = p => JSON.parse(fs.readFileSync(path.join(T, p), 'utf8'));
 
 const MAC = process.platform === 'darwin';
-// Telefon ve VPN suruculeri Windows'a ozel.
 const winTest = (name, fn) => test(name, { skip: process.platform !== 'win32' && 'yalnizca Windows' }, fn);
 const macTest = (name, fn) => test(name, { skip: !MAC && 'yalnizca Mac' }, fn);
 
@@ -36,7 +35,7 @@ process.env.PROJELER_CLAUDE_AYAR = path.join(T, 'claude.json');
 process.env.PROJELER_TIK = '300';
 const phone = require('./telefon.js');
 process.env.PROJELER_VPN_DIR = path.join(T, 'vpn-durum');
-process.env.PROJELER_VPN_SURE = JSON.stringify({ poll: 5, open: 100, login: 300, code: 300, idle: 60, blind: 20, busy: 20, reach: 0, alert: 30, back: 60, quiet: 1500, page: 0, outlook: 1500 });
+process.env.PROJELER_VPN_SURE = JSON.stringify({ poll: 5, open: 100, login: 300, code: 300, idle: 60, blind: 20, busy: 20, reach: 0, alert: 30, back: 60, quiet: 1500, page: 0, outlook: 1500, permission: 2000 });
 const forti = require('./forti.js');
 const vpn = require('./vpn.js');
 const ortak = require('./vpn-ortak.js');
@@ -237,6 +236,7 @@ macTest('mac: SAP GUI biletle acilir, sifre reddedilince hic acilmaz', async () 
   await new Promise(x => setTimeout(x, 1500));
   assert.ok(!fs.existsSync(out), 'SAP GUI acilmamali');
   no.close();
+  fs.rmSync(path.join(T, 'uygulamalar'), { recursive: true });   // sonraki test bunu en yeni surum sanmasin
 });
 
 macTest('mac: SAP GUI for Java dogru dizgiyle acilir, router ve en yeni surum kullanilir', async () => {
@@ -258,7 +258,7 @@ macTest('mac: SAP GUI for Java dogru dizgiyle acilir, router ve en yeni surum ku
   assert.match((await c.openGui('a')).error, /SAP GUI for Java bulunamadı/);
 });
 
-macTest('mac: sifre dosyasi korumali, baska anahtarla ve Windows sifresiyle acilmaz, VPN girisi yok', async () => {
+macTest('mac: sifre dosyasi korumali, baska anahtarla ve Windows sifresiyle acilmaz', async () => {
   const f = { type: 'forticlient', tunnel: 'X', site: 's', user: 'u', password: 'Gizli', otp: '', systems: [], note: '' };
   assert.equal((await c.saveVpn({ old: null, name: 'x', form: f })).ok, true);
   for (const p of [c.P.vpn, ...fs.readdirSync(c.P.backup).filter(x => x !== 'systems-elle.json').map(x => path.join(c.P.backup, x))]) assert.equal(fs.statSync(p).mode & 0o077, 0, p);
@@ -270,9 +270,71 @@ macTest('mac: sifre dosyasi korumali, baska anahtarla ve Windows sifresiyle acil
   const bad = Buffer.from(enc.slice(5), 'base64'); bad[bad.length - 1] ^= 1;
   await assert.rejects(c.unprotect('mac1:' + bad.toString('base64')), /yeniden gir/);
   await assert.rejects(c.unprotect('01000000d08c'), /Windows/);
-  assert.equal((await vpn.connect('x')).reason, 'type');
-  assert.equal((await vpn.disconnect()).ok, false);
-  assert.equal(c.canConnect({ type: 'forticlient', hasPassword: true, user: 'u' }), false);
+});
+
+test('mac: ekrandaki bildirimden ve Mesajlar metninden kod', async () => {
+  const { Notes, bodyText } = require('./vpn-mac.js');
+  let shown = [{ title: '+90 000 000 00 00', text: 'Token code: 111111' }];
+  const win = { send: async () => shown }, n = new Notes();
+  await n.reset(win);
+  await n.look(win);
+  assert.deepEqual(n.with([]), [], 'girişten önce duran bildirim sayılmaz');
+  shown = [...shown, { title: '+90 000 000 00 00', text: 'Token code: 222222' }];
+  await n.look(win);
+  shown = [];   // bildirim birkac saniyede kaybolur, gorulen unutulmaz
+  await n.look(win);
+  const hit = { sender: '+900000000000', text: 'Token code: 222222' };
+  assert.deepEqual([n.with([]), n.with([hit])], [[hit], [hit]]);
+  await n.reset({ send: async () => { throw new Error('izin yok'); } });
+  assert.deepEqual(n.with([]), []);
+  // Gercek bir Mac'te uretildi. Uzun yazida uzunluk 0x81 ya da 0x82 ile baslar.
+  const b = Buffer.from('BAtzdHJlYW10eXBlZIHoA4QBQISEhBlOU011dGFibGVBdHRyaWJ1dGVkU3RyaW5nAISEEk5TQXR0cmlidXRlZFN0cmluZwCEhAhOU09iamVjdACFkoSEhA9OU011dGFibGVTdHJpbmcBhIQITlNTdHJpbmcBlYQBKxlZb3VyIHRva2VuIGNvZGUgaXMgMTIzNDU2hoQCaUkBGZKEhIQMTlNEaWN0aW9uYXJ5AJWEAWkBkoSYmB1fX2tJTU1lc3NhZ2VQYXJ0QXR0cmlidXRlTmFtZYaShISECE5TTnVtYmVyAISEB05TVmFsdWUAlYQBKoSbmwCGhoY=', 'base64');
+  assert.equal(bodyText(b), 'Your token code is 123456');
+  const head = b.subarray(0, b.indexOf(0x2b, b.indexOf('NSString', 90)) + 1), long = 'Doğrulama kodunuz: 654321. '.repeat(20), u = Buffer.from(long);
+  assert.equal(bodyText(Buffer.concat([head, Buffer.from([0x81, u.length & 255, u.length >> 8]), u, Buffer.from('son')])), long);
+  assert.deepEqual([bodyText(Buffer.alloc(0)), bodyText(Buffer.from('NSString')), bodyText(Buffer.from('baska bir sey'))], ['', '', '']);
+});
+
+macTest('mac: Mesajlar veritabanindan yalnizca giristen sonra gelenler okunur', async () => {
+  const { sms } = require('./vpn-mac.js'), db = path.join(T, 'chat.db');
+  const sql = async q => { const x = await mac.run('/usr/bin/sqlite3', [db, q]); assert.equal(x.code, 0, x.err); };
+  const at = ms => `${BigInt(Date.now() + ms - 978307200000) * 1000000n}`;
+  await sql("create table message (ROWID integer primary key, text text, attributedBody blob, handle_id integer, is_from_me integer, date integer); create table handle (ROWID integer primary key, id text); insert into handle values (1, '+900000000000')");
+  const body = Buffer.concat([Buffer.from('....NSString'), Buffer.from([1, 0x95, 0x84, 1, 0x2b, 18]), Buffer.from('Token code: 222222')]);
+  await sql(`insert into message (text, attributedBody, handle_id, is_from_me, date) values ('Token code: 111111', null, 1, 0, ${at(-60000)}), (null, X'${body.toString('hex')}', 1, 0, ${at(1000)}), ('kendi, mesajim' || char(10) || '333333', null, 1, 1, ${at(2000)}), ('virgullu, ğş' || char(10) || '444444', null, null, 0, ${at(3000)})`);
+  process.env.PROJELER_MAC_MESAJLAR = db;
+  assert.deepEqual(await sms({ after: ortak.fileTime(Date.now()) }), [{ sender: '', text: 'virgullu, ğş\n444444' }, { sender: '+900000000000', text: 'Token code: 222222' }]);
+  process.env.PROJELER_MAC_MESAJLAR = path.join(T, 'yok', 'chat.db');   // Tam Disk Erisimi yoksa da okunamaz
+  assert.deepEqual(await sms({ after: ortak.fileTime(Date.now()) }), []);
+  delete process.env.PROJELER_MAC_MESAJLAR;
+});
+
+macTest('mac: FortiClient baglantilari ve izinleri', async () => {
+  const { FortiMac } = require('./vpn-mac.js');
+  const p = (name, port, more = '') => `<key>${name}</key><dict><key>Name</key><string>${name}</string><key>Server</key><string>vpn.x.com</string><key>ServerPort</key><integer>${port}</integer>${more}</dict>`;
+  const f = process.env.PROJELER_FORTI_PLIST = w('vpn.plist', `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Profiles</key><dict>${p('Işık VPN ğş', 10443)}${p('Tarayici', 443, '<key>SSOEnabled</key><integer>1</integer>')}${p('Ipsec', 443, '<key>VpnType</key><integer>1</integer>')}</dict></dict></plist>`);
+  assert.deepEqual((await mac.fortiProfiles(f)).sort((a, b) => b.port - a.port)[0], { name: 'Işık VPN ğş', server: 'vpn.x.com', port: 10443, type: 0, sso: false });
+  // trust: pencereyi okuma izninin sirayla verilen cevaplari
+  let trust, made = 0;
+  class Fake extends FortiMac { start() { made++; this.win = { close() {}, send: async () => ({ trusted: trust.length > 1 ? trust.shift() : trust[0], pid: process.pid, who: 'Terminal' }) }; } }
+  const d = new Fake(), steps = [], stop = x => e => e.reason === 'permission' && x.test(e.message);
+  assert.deepEqual([await d.send('tunnel', { name: 'Işık VPN ğş' }), await d.send('tunnel', { name: 'yok' })], [{ found: true, server: 'vpn.x.com:10443' }, { found: false, server: '' }]);
+  await assert.rejects(d.send('tunnel', { name: 'Tarayici' }), /SSO/);
+  await assert.rejects(d.send('tunnel', { name: 'Ipsec' }), /IPsec/);
+  trust = [false];
+  await assert.rejects(d.prepare(s => steps.push(s)), stop(/Erişilebilirlik listesinde "Terminal"/));
+  assert.ok(steps.length === 1 && /izin istiyor/.test(steps[0]) && made > 2, 'her bakışta yeni süreç');
+  const t0 = Date.now();
+  await assert.rejects(d.prepare(), stop(/Terminal/));
+  assert.ok(Date.now() - t0 < 1000, 'bağlantı kesilirken beklenmez');
+  trust = [false, true];   // izin beklerken verildi: sonraki denetimlere gecilir
+  await d.prepare(() => {}).catch(e => assert.ok(stop(/ağ uzantısına|henüz hiç bağlanılmamış/)(e), e.message));
+  delete process.env.PROJELER_FORTI_PLIST;
+});
+
+macTest('mac: Check Point girisi (programin taklidiyle)', async () => {
+  const x = await mac.run(process.execPath, [path.join(__dirname, 'deneme', 'checkpoint-dene-mac.js')]);
+  assert.equal(x.code, 0, x.out + x.err);
 });
 
 macTest('mac: VPN programi bulunur, kaldirici secilmez', () => {
@@ -354,7 +416,7 @@ winTest('telefon: onay bekler, baglanir, duserse yeniden dener, hesap degisince 
   await until('giris kapali', () => !alive(runs().at(-1).pid));
 });
 
-winTest('forti: adres ve gunlukteki bozuk Turkce adlar', () => {
+test('forti: adres ve gunlukteki bozuk Turkce adlar', () => {
   assert.deepEqual([forti.address('a.b.com:10443'), forti.address('https://a.b.com:4443/x'), forti.address('a.b')], [{ host: 'a.b.com', port: 10443 }, { host: 'a.b.com', port: 4443 }, { host: 'a.b', port: 443 }]);
   assert.ok(forti.sameTunnel('vpnstate=connected vpntunnel="YalÄ±n VPN"', 'Yalın VPN'));
   assert.ok(forti.sameTunnel('vpntunnel=BETA vpnuser=x', 'BETA'));
@@ -395,7 +457,7 @@ async function vpnProfile(password = 'sifre1', more = {}) {
   w('cfg/vpn/vpn.json', { ornek: { type: 'forticlient', tunnel: 'Ornek', user: 'a', passwordEnc: await c.protect(password), sap_systems: [], ...more } });
 }
 
-winTest('forti: basari yalnizca bu baglantinin gunluk satirindan anlasilir', async () => {
+test('forti: basari yalnizca bu baglantinin gunluk satirindan anlasilir', async () => {
   await vpnProfile();
   let sent = fakeForti({ log: ['vpnstate=connected vpntunnel=Ornek'] });
   const r = await forti.connect('ornek');
@@ -405,21 +467,21 @@ winTest('forti: basari yalnizca bu baglantinin gunluk satirindan anlasilir', asy
   assert.equal((await forti.connect('ornek')).reason, 'locked');
 });
 
-winTest('forti: supheli durumda Connect\'e hic basilmaz', async () => {
+test('forti: supheli durumda Connect\'e hic basilmaz', async () => {
   for (const [o, reason] of [[{ stuck: 'BETA' }, 'window'], [{ mark: { log: null, alert: 1 } }, 'window'], [{ up: 'BETA' }, 'other']]) {
     await vpnProfile();
     const sent = fakeForti(o), r = await forti.connect('ornek');
     assert.deepEqual([r.ok, r.reason, r.sent, sent.includes('connect')], [false, reason, false, false]);
   }
-  await vpnProfile('şifre1');
-  assert.equal((await forti.connect('ornek')).reason, 'letters');
+  await vpnProfile('şifre1');   // Windows'taki FortiClient bu harfleri bozuyor, Mac'teki bozmuyor
+  assert.equal((await forti.connect('ornek')).reason, MAC ? 'other' : 'letters');
   await vpnProfile();
   fakeForti({ log: ['vpnstate=connected vpntunnel=Ornek'] }); await forti.connect('ornek');
   const sent = fakeForti({ print: 'bb' });
   assert.deepEqual([(await forti.connect('ornek')).reason, sent], ['cert', []]);
 });
 
-winTest('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async () => {
+test('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async () => {
   await vpnProfile();
   let sent = fakeForti({ blind: true, log: ['vpnstate=connected vpntunnel=Ornek'] });
   assert.deepEqual([(await forti.connect('ornek')).ok, sent], [true, ['close', 'connect']]);
@@ -427,7 +489,7 @@ winTest('forti: pencere yeniden acilir, yine okunamazsa giris yapilmaz', async (
   assert.deepEqual([(await forti.connect('ornek')).reason, sent], ['window', ['close']]);
 });
 
-winTest('forti: kod SMS bildiriminden okunur, gonderen ogrenilir, emin olunmayan mesaj kullanilmaz', async () => {
+test('forti: kod SMS bildiriminden okunur, gonderen ogrenilir, emin olunmayan mesaj kullanilmaz', async () => {
   assert.deepEqual(['User name: ali.2026\nToken code: 123456 B001', 'Tek kullanımlık şifreniz: 4821', '778899 VPN doğrulama kodunuzdur', 'Kampanya kodu 1234, son gün 2026', 'Bakiyeniz 1500 TL', 'Saat 13:45 kod bekleniyor', 'AuthCode: 654321\nYour authentication token code is 654321.'].map(ortak.smsCode),
     ['123456', '4821', '778899', '1234', '', '', '654321']);
   assert.equal(ortak.pickCode([{ sender: 'BANKA', text: 'Tek kullanımlık şifre: 111111' }, { sender: 'VPN', text: 'Token code: 222222' }], ''), null);
@@ -448,7 +510,7 @@ winTest('forti: kod SMS bildiriminden okunur, gonderen ogrenilir, emin olunmayan
   assert.deepEqual([(await go()).ok, r('vpn-durum/vpn-durum.json').senders], [true, { 'vpn.x.com:443|a': 'vpn@x.com' }]);
 });
 
-winTest('forti: kod e-postayla gelecekse kapali Outlook Connect\'ten once acilir', async () => {
+test('forti: kod e-postayla gelecekse kapali Outlook Connect\'ten once acilir', async () => {
   const ask = s => ({ Login: false, Busy: true, Prompt: s.includes('answer') ? '' : 'Enter token' });
   const mail = [{ sender: 'vpn@x.com', text: 'AuthCode: 333333' }], ok = { logAfter: 'answer', log: ['vpnstate=connected vpntunnel=Ornek'] };
   const go = async (o, more = { otp: 'mail' }) => {
@@ -474,7 +536,7 @@ winTest('forti: kod e-postayla gelecekse kapali Outlook Connect\'ten once acilir
   for (const otp of ['sms', '', 'app']) assert.ok(!(await go({ mail: [] }, { otp })).sent.some(x => x.startsWith('outlook')));
 });
 
-winTest('forti: kilit yeni sifreyle acilir, kod ikinci kez gonderilmez', async () => {
+test('forti: kilit yeni sifreyle acilir, kod ikinci kez gonderilmez', async () => {
   await vpnProfile();
   fakeForti({ log: ['msg="SSLVPN tunnel connection failed" vpntunnel=Ornek'] });
   assert.equal((await forti.connect('ornek')).reason, 'refused');
@@ -529,7 +591,7 @@ async function cpProfile(password = 'sifre1', more = {}) {
 }
 const DENIED = ['IKE connection failed, error code=-1000. Reason: Access denied - wrong user name or password ', 'Failed to connect (1)'];
 
-winTest('checkpoint: durum ve gunluk okuma', () => {
+test('checkpoint: durum ve gunluk okuma', () => {
   assert.deepEqual(cp.sites(INFO('Connected')), [{ site: '1.1.1.1', status: 'Connected' }, { site: 'vpn.baska.com', status: 'Idle' }]);
   const now = new Date(2026, 11, 14, 14, 0, 30), l = s => `[14 Dec 14:00:00] Starting new connection (1)\n[14 Dec 14:00:09] ${s}\n`;
   assert.deepEqual([cp.sinceLogin(l('Failed to connect (1)'), now), cp.sinceLogin(l('Connection was successfully established (1)'), now), cp.sinceLogin('', now)], [30000, Infinity, Infinity]);
@@ -537,7 +599,7 @@ winTest('checkpoint: durum ve gunluk okuma', () => {
   assert.match(cp.reasonText('x Reason: Negotiation with site failed.\n'), /Negotiation with site failed$/);
 });
 
-winTest('checkpoint: giris, kod ve kendi kendine yeniden girmeyi onleme', async () => {
+test('checkpoint: giris, kod ve kendi kendine yeniden girmeyi onleme', async () => {
   await cpProfile();
   const code = s => ({ Login: false, Code: !s.includes('answer'), Text: 'Site: | Please enter SMS OTP: | Response:' }), never = { onCode: () => new Promise(() => {}) };
   let sent = fakeCp({ after: code, sms: [{ sender: 'SATICI', text: '222222' }], logAfter: 'answer', log: ['Connection was successfully established (1)'] });
@@ -558,7 +620,7 @@ winTest('checkpoint: giris, kod ve kendi kendine yeniden girmeyi onleme', async 
   assert.deepEqual([(await cp.connect('satis', never)).ok, sent], [true, ['outlook:true', 'outlook:true', 'outlook:false', 'connectgui', 'connect', 'answer']]);
 });
 
-winTest('checkpoint: supheli durumda giris yapilmaz, onceki giristen sonra beklenir', async () => {
+test('checkpoint: supheli durumda giris yapilmaz, onceki giristen sonra beklenir', async () => {
   for (const [o, reason, want] of [[{ status: 'Connected' }, undefined, []], [{ changed: 'ABC DEF' }, 'cert', ['connectgui']], [{ open: ['Failed to connect (1)'] }, 'unreachable', ['connectgui', 'disconnect']], [{ open: [] }, 'window', ['connectgui', 'disconnect']]]) {
     await cpProfile();
     const sent = fakeCp(o), x = await cp.connect('satis');
@@ -572,5 +634,5 @@ winTest('checkpoint: supheli durumda giris yapilmaz, onceki giristen sonra bekle
   assert.ok((await cp.connect('satis', { onStep: s => steps.push(s) })).ok && steps.some(s => /bekleniyor/.test(s) && /SMS/.test(s)));
   const sent = fakeCp({ changed: 'ABC DEF', log: ['Connection was successfully established (1)'] });
   assert.deepEqual([(await cp.connect('satis', { acceptCert: true })).ok, sent], [true, ['connectgui', 'trust', 'connect']]);
-  assert.equal((await require('./vpn.js').connect('gp')).reason, 'type');
+  assert.equal((await vpn.connect('gp')).reason, 'type');
 });

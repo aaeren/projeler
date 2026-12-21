@@ -182,8 +182,8 @@
     if (t && t.vpn && await connectVpn(t.vpn)) openGui(name);
   }
 
-  /** Otomatik giris yapilabilen programlar. Mac'te yok. */
-  const auto = type => !MAC && ['forticlient', 'checkpoint'].includes(type);
+  /** Otomatik giris yapilabilen programlar. */
+  const auto = type => ['forticlient', 'checkpoint'].includes(type);
   const canConnect = v => auto(v.type) && v.hasPassword && !!v.user;
   /** Ilerleme, kod ve onay sorulari VS Code'un kendi pencerelerinde; exe kipinde onUi ile bu sayfada. */
   async function connectVpn(name) {
@@ -408,7 +408,7 @@
       box.append(...options.map(([v, text]) => h('button', { class: 'chip', 'data-v': v, onclick: () => {
         this.form[key] = !many ? v : this.form[key].includes(v) ? this.form[key].filter(x => x !== v) : [...this.form[key], v].sort();
         paint(); this.changed();
-        if (key === 'type') this.draw();
+        if (key === 'type' || (MAC && key === 'otp')) this.draw();
       } }, text)));
       paint();
       return h('div', { class: 'f full' }, h('div', { class: 'label' }, label), box);
@@ -523,7 +523,7 @@
     }
     drawInfo() {
       const on = this.form.systems.filter(s => reach[s]);
-      return h('p', { class: 'info' }, ...(on.length ? [h('b', {}, 'Bağlı görünüyor'), `  ·  ${on.join(', ')} sistemine ulaşılıyor`] : [MAC ? 'Şifre dosyada şifreli durur, anahtarı bu Mac\'in Anahtar Zinciri\'ndedir. Bağlantıyı VPN programından kurarsın.' : 'Şifreyi yalnızca senin Windows hesabın açabilir, dosyada şifreli durur.']));
+      return h('p', { class: 'info' }, ...(on.length ? [h('b', {}, 'Bağlı görünüyor'), `  ·  ${on.join(', ')} sistemine ulaşılıyor`] : [MAC ? 'Şifre dosyada şifreli durur, anahtarı bu Mac\'in Anahtar Zinciri\'ndedir.' : 'Şifreyi yalnızca senin Windows hesabın açabilir, dosyada şifreli durur.']));
     }
     drawDetail() {
       const f = this.form, all = [...new Set([...S.systems.map(s => s.name), ...f.systems])];
@@ -538,7 +538,9 @@
         h('div', { class: 'grid' }, this.text('user', 'Kullanıcı', '', { copy: true }), this.password(),
           this.chips('type', 'VPN programı', types), this.text('name', 'Profil adı'),
           f.type === 'forticlient' ? this.text('tunnel', 'FortiClient\'taki bağlantı adı') : null, this.text('site', f.type === 'globalprotect' ? 'Portal' : 'Sunucu'),
-          this.chips('otp', 'Girişte kod istiyor mu?', otps), this.chips('systems', 'Bu VPN ile ulaşılan SAP sistemleri', all.map(n => [n, n]), true),
+          this.chips('otp', 'Girişte kod istiyor mu?', otps),
+          MAC && f.otp === 'sms' && h('p', { class: 'info f full' }, 'Kod iPhone\'una geliyorsa bağlanırken kendiliğinden okunur. Bir kez ayarlanır: Mac\'teki Mesajlar\'a iPhone\'daki Apple hesabıyla gir, iPhone\'da Ayarlar > Uygulamalar > Mesajlar > Metin Mesajı İletme\'de bu Mac\'i aç, Mac\'te Mesajlar bildirimleri açık kalsın.'),
+          this.chips('systems', 'Bu VPN ile ulaşılan SAP sistemleri', all.map(n => [n, n]), true),
           h('div', { class: 'f full' }, h('label', { for: 'f-note' }, 'Not'), note)),
         this.old && h('div', { class: 'extra' }, h('button', { class: 'btn quiet red', onclick: () => this.remove() }, 'Sil'))];
     }

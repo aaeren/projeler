@@ -111,6 +111,15 @@ function apps(bases = env.PROJELER_MAC_UYGULAMALAR ? [env.PROJELER_MAC_UYGULAMAL
 const VPN_APP = { forticlient: /^forticlient/i, globalprotect: /^globalprotect/i, checkpoint: /^(check ?point|endpoint security)/i };
 const vpnApp = type => (VPN_APP[type] && apps().find(p => VPN_APP[type].test(path.basename(p)) && !/uninstall/i.test(path.basename(p)))) || null;
 
+/** FortiClient'ta tanimli baglantilar: [{ name, server, port, type, sso }] */
+async function fortiProfiles(file = env.PROJELER_FORTI_PLIST || '/Library/Application Support/Fortinet/FortiClient/conf/vpn.plist') {
+  if (!fs.existsSync(file)) return [];
+  const r = await run('/usr/bin/osascript', ['-l', 'JavaScript', path.join(__dirname, 'forti.jxa')], `${JSON.stringify({ cmd: 'profiles', file })}\n`);
+  let a; try { a = JSON.parse(r.out.trim().split('\n').pop()); } catch { a = {}; }
+  if (!a.ok) throw new Error(`FortiClient'ın bağlantı listesi okunamadı. ${a.error || r.err.trim().split('\n')[0]}`);
+  return a.result;
+}
+
 /** SAP GUI for Java'nin calisan dosyasi; birden cok surum varsa en yenisi. */
 function sapGui() {
   const list = apps().filter(p => /^SAPGUI\b/i.test(path.basename(p)) && !/install/i.test(path.basename(p)))
@@ -210,4 +219,4 @@ function startGui(exe, params, ms = 2000) {
   });
 }
 
-module.exports = { MAC, dataDir, landscape, run, protect, unprotect, copy, open, show, vpnApp, sapGui, browser, vscode, guessEntry, guiRoute, guiParams, startGui, ticket, shortcut, openShortcut, PREFIX };
+module.exports = { MAC, dataDir, landscape, run, protect, unprotect, copy, open, show, vpnApp, fortiProfiles, sapGui, browser, vscode, guessEntry, guiRoute, guiParams, startGui, ticket, shortcut, openShortcut, PREFIX };
