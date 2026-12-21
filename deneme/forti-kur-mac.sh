@@ -33,8 +33,12 @@ sleep 2; osascript -e 'display notification "deneme" with title "deneme"'
 sudo security authorizationdb write com.apple.system-extensions.admin allow 2>/dev/null
 # macOS'un iki sorusu: yeni ag uzantisi (OK) ve VPN ayari ekleme (Allow)
 for b in OK Allow; do for _ in $(seq 20); do osascript -e "tell application \"System Events\" to tell process \"UserNotificationCenter\" to click button \"$b\" of (first window whose name of buttons contains \"$b\")" 2>/dev/null && break; sleep 1; done; done
-open "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
-P com.apple.systempreferences 'sonra:FortiTray:AXButton:Show Detail' 'sonra:FortiTray Extensions:AXCheckBox' 'bas:Done'
+# FortiTray uzantilar listesine gec dusebiliyor, o zaman baska programin ayrintisi acilir: pencere kapatilip yeniden denenir.
+for i in 1 2 3 4; do
+  open "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
+  (P com.apple.systempreferences 'sonra:FortiTray:AXButton:Show Detail' 'sonra:FortiTray Extensions:AXCheckBox' 'bas:Done') && break
+  mkdir -p ekran; screencapture -x "ekran/ayarlar-$i.png"; killall "System Settings"; sleep 5
+done
 osascript -e 'quit app "System Settings"'
 for _ in $(seq 30); do systemextensionsctl list | grep -q 'fortinet.*activated enabled' && scutil --nc list | grep -q fortinet && break; sleep 1; done
 systemextensionsctl list | grep fortinet; scutil --nc list | grep fortinet || { echo "izinler verilemedi"; exit 1; }
