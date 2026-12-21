@@ -24,14 +24,14 @@ Sonuç `dist\Projeler.exe`. Derlemeden, doğrudan kaynaktan çalıştırmak içi
 
 ## Mac
 
-Tek uygulama: [Releases](../../releases) sayfasındaki en yeni `-mac` sürümünden `Projeler-mac.zip` dosyasını indirip açın, çıkan `Projeler.app` dosyasını Uygulamalar klasörüne taşıyın. Google Chrome ya da Edge kurulu olmalı, Node.js gerekmez. Apple ve Intel işlemcide çalışır, macOS 13.5 ya da üstü ister.
+Tek uygulama: [Releases](../../releases/latest) sayfasından `Projeler-mac.zip` dosyasını indirip açın, çıkan `Projeler.app` dosyasını Uygulamalar klasörüne taşıyın. Google Chrome ya da Edge kurulu olmalı, Node.js gerekmez. Apple ve Intel işlemcide çalışır, macOS 13.5 ya da üstü ister.
 
 Uygulama Apple hesabıyla imzalı olmadığı için macOS ilk açılışta engeller: Sistem Ayarları > Gizlilik ve Güvenlik > **Yine de Aç**. Yeni sürüm kurunca erişilebilirlik iznini de yeniden vermek gerekebilir.
 
 Kaynaktan çalıştırmak için Node.js 18 ya da üstü gerekir, `npm install` gerekmez:
 
 ```
-git clone -b mac https://github.com/aaeren/projeler.git
+git clone https://github.com/aaeren/projeler.git
 cd projeler
 open Projeler.command
 ```
