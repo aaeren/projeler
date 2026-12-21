@@ -180,7 +180,7 @@ Mac'te: `node deneme/forti-dene-mac.js`. Aynı adresle bir de **Işık VPN ğş*
 - VPN ilerlemesi, kod ve onay soruları panelin içinde çıkar. Kurallar VS Code'dakiyle aynı (aynı sürücüler çalışır).
 - Klasörler sekmesi `~/projects` altındaki `musteri`, `urun`, `kisisel` yapısını gösterir. Bu klasör yoksa Klasörler sekmesi hiç görünmez, exe SAP sistemleri sekmesiyle açılır. Başka yer için `SAP_PANEL_KOK` ortam değişkeni. Klasör VS Code kuruluysa onda, değilse Dosya Gezgini'nde açılır.
 - Telefon bağlantısı exe'de yok (Claude'a bağlı, yalnızca VS Code panelinde).
-- Exe imzasız: ilk açılışta Windows SmartScreen "Daha fazla bilgi → Yine de çalıştır" ister. Akıllı Uygulama Denetimi açıksa Windows engelleyebilir, o zaman panel kaynaktan açılır: `node exe/baslat.js`. İzin dosyanın kendisine verilir: denenen bilgisayarda derlenen dosya açıldı, kopyaları engellendi. Başka klasöre kopyalamayın, taşıyın.
+- Exe imzasız: ilk açılışta Windows SmartScreen "Daha fazla bilgi → Yine de çalıştır" ister. Akıllı Uygulama Denetimi açıksa Windows engelleyebilir, o zaman panel kaynaktan açılır: `node exe/baslat.js`. Bir kez açılan exe sonradan da engellenebilir.
 - Exe dosyaları ilk açılışta `%LOCALAPPDATA%\Projeler\uygulama\<sürüm>` altına açar, PowerShell sürücüleri oradan çalışır.
 
 Derlemek: bir kez `cd exe && npm install`, sonra kök klasörde `node exe/derle.js` (`dist\Projeler.exe`, ~88 MB). Derleme exe'nin yapısını kendisi denetler (gömülü uygulama, PE başlığı, relocation tablosu). Simge postject'ten sonra değiştirilmeli; ters sırada exe açılmıyor.
