@@ -27,7 +27,12 @@ const plain = (el, name) => { const v = attr(el, name); if (v === undefined) ret
 const text = (el, name) => { const v = plain(el, name); return typeof v === 'string' ? v : ''; };
 const array = v => { const l = []; if (v !== undefined) for (let i = 0; i < Number(v.count); i++) l.push(v.objectAtIndex(i)); return l; };
 const set = (el, name, v) => $.AXUIElementSetAttributeValue(el, $(name), v);
-function press(el, what) { const r = $.AXUIElementPerformAction(el, $('AXPress')); if (r !== 0) throw new Error(what + ' dugmesine basilamadi (' + r + ')'); }
+/** Basar. FortiClient birkac saniyede bir ekranini bastan cizebiliyor: dugme o anda yenilendiyse (-25202) basilmamistir, false doner. */
+function press(el, what) {
+  const r = $.AXUIElementPerformAction(el, $('AXPress'));
+  if (r !== 0 && r !== -25202) throw new Error(what + ' dugmesine basilamadi (' + r + ')');
+  return r === 0;
+}
 
 /** Penceresi olan programin erisilebilirlik ogesi; yoksa null. Numarasi ekrandaki pencerelerin listesinden alinir: NSWorkspace'in
  *  listesi bu surecte tazelenmiyor, program kapanip acilinca eski numarayi veriyor. */
@@ -143,7 +148,7 @@ const steps = {
     let c = list();
     if (!c) throw new Error('VPN listesi bulunamadi');
     if (c.value === q.name) return c.value;
-    press(c.el, 'VPN listesi');
+    if (!press(c.el, 'VPN listesi')) return '';
     for (let i = 0; i < 14; i++) {
       delay(0.25);
       const l = page().list, m = l.findIndex(n => n.role === 'AXMenu');
@@ -170,10 +175,7 @@ const steps = {
     const p = page(), v = see(p);
     if (!v.Login || v.Busy || v.Tunnel !== q.tunnel || v.User !== q.user || v.PassLength !== q.length) throw new Error('Ekrandaki bilgiler beklenenle ayni degil');
     clicked = true;
-    const r = $.AXUIElementPerformAction(part(p.list, 'connect').el, $('AXPress'));
-    // -25202: ekran o anda bastan cizildi, dugme artik yok, yani basilmadi.
-    if (r === -25202) { clicked = false; throw new Error('Ekrandaki bilgiler beklenenle ayni degil'); }
-    if (r !== 0) throw new Error('Connect dugmesine basilamadi (' + r + ')');
+    if (!press(part(p.list, 'connect').el, 'Connect')) { clicked = false; throw new Error('Ekrandaki bilgiler beklenenle ayni degil'); }
     return true;
   },
   answer(q) {
@@ -183,18 +185,18 @@ const steps = {
     if (set(b.field, 'AXValue', $(q.code)) !== 0) throw new Error('Kod alana yazilamadi');
     delay(0.25);
     answered = true;
-    press(b.ok, 'Kod');
+    if (!press(b.ok, 'Kod')) throw new Error('Kod gonderilemedi');
     return true;
   },
   cert() { const b = box('cert'); if (b) press(b.ok, 'Sertifika'); return !!b; },
   dismiss() { const b = box('notice'); if (b) press(b.ok, 'Hata kutusu'); return !!b; },
-  /** Suren girisi iptal eder ('Cancel') ya da baglantiyi keser ('Disconnect'). */
+  /** Suren girisi iptal eder ('Cancel') ya da baglantiyi keser ('Disconnect'). Dugme bulunamazsa ya da o anda yenilendiyse '' doner. */
   stop() {
     const b = box('code') || box('cert');
     if (b && b.cancel !== undefined) { press(b.cancel, 'Vazgecme'); return 'Cancel'; }
     const l = page().list, d = part(l, 'cancel') || part(l, 'cut');
     if (!d) return '';
-    press(d.el, 'Disconnect');
+    if (!press(d.el, 'Disconnect')) return '';
     return connected(l) ? 'Disconnect' : 'Cancel';
   },
   /** Ekranda duran bildirimler. Mesajlar, iPhone Yansitma ya da Mail'in gosterdigi kod buradan okunur, ek izin gerekmez. */

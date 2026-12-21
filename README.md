@@ -40,9 +40,18 @@ Sonraki açılışlarda Finder'da `Projeler.command` dosyasına çift tıklayın
 | SAP girişi | Panel önce sistemden tek seferlik giriş bileti alır (ADT servisi açık olmalı), SAP GUI şifre sormadan açılır ve şifreyi görmez. Sistem şifreyi kabul etmezse SAP GUI hiç açılmaz. Bilet alınamazsa şifre SAP GUI'ye komut satırından verilir. O durumda içinde `&`, `%`, `+`, `=`, `/`, boşluk, tırnak ya da Türkçe harf varsa verilmez, panelden kopyalayıp yapıştırırsınız. |
 | VPN | FortiClient ve Check Point'e otomatik girer ([aşağıda](#macte-vpn)). GlobalProtect'te düğme yalnızca programı açar. |
 | VPN kodu | iPhone'a gelen SMS kendiliğinden okunur ([aşağıda](#iphonea-gelen-kod)). |
-| VPN şifresi | `vpn.json` içinde AES-256-GCM ile şifreli durur. Anahtarı Anahtar Zinciri'ndeki **Projeler VPN** kaydıdır. Aynı Mac hesabında çalışan programlar bu kaydı okuyabilir. Windows'ta kaydedilen şifre Mac'te açılmaz, yeniden girilir. |
+| Şifreler | SAP ve VPN şifreleri dosyada AES-256-GCM ile şifreli durur ([aşağıda](#macte-şifreler)). |
 | Durum ve günlük | `~/Library/Application Support/Projeler` |
 | Yok | Telefon bağlantısı, tek dosyalık uygulama, VS Code eklentisi (Mac'te denenmedi). |
+
+### Mac'te şifreler
+
+SAP şifreleri `systems.json`, VPN şifreleri `vpn.json` içinde, `passwordEnc` alanında şifreli durur. Anahtarı Anahtar Zinciri'ndeki **Projeler VPN** kaydıdır. Aynı Mac hesabında çalışan programlar bu kaydı okuyabilir.
+
+- Dosyada düz metin duran SAP şifresi (elle yazılmış ya da başka bilgisayardan kopyalanmış) panel açılınca şifrelenir. Panelin `backup` klasörüne aldığı yedekler de çevrilir. Kendi aldığınız kopyalara dokunulmaz.
+- `env:DEGISKEN_ADI` yazıldıysa olduğu gibi kalır, çünkü şifrenin kendisi değildir.
+- Dosya başka bir Mac'e taşınırsa ya da anahtar silinirse şifreler açılmaz, yeniden girilir. Açılamayan şifreyle SAP'a giriş denenmez.
+- `systems.json` dosyasını MCP sunucusu da okuyorsa `passwordEnc` alanını tanıyan sürümü gerekir. Eski sürüm şifreyi yok sayar ve varsayılan sistem için açılmaz, yanlış şifreyle giriş yapmaz.
 
 ### Mac'te VPN
 

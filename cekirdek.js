@@ -32,14 +32,20 @@ function readJson(file) {
   return v;
 }
 
+/** Bu programin aldigi yedekler, en yenisi once. */
+function backups(prefix) {
+  const mine = new RegExp(`^${prefix}-\\d{8}-\\d{6}-\\d{3}\\.json$`);
+  return fs.existsSync(P.backup) ? fs.readdirSync(P.backup).filter(f => mine.test(f)).sort().reverse().map(f => path.join(P.backup, f)) : [];
+}
+
 /** Dosyayi yeniden okur, degisikligi uygular, eskisini yedekler, tek hamlede yazar. */
-function updateJson(file, change) {
+function updateJson(file, change, backup = true) {
   const root = change(readJson(file));
   // Dosyalarda sifre var: Mac'te yalnizca bu kullanici okuyabilsin (Windows'ta klasor izinleri zaten boyle, mode etkisiz).
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.yeni`;
   fs.writeFileSync(tmp, JSON.stringify(root, null, 2), { mode: 0o600 });
-  if (fs.existsSync(file)) {
+  if (backup && fs.existsSync(file)) {
     const prefix = path.basename(file, '.json');
     const d = new Date(), p = (n, l = 2) => String(n).padStart(l, '0');
     const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
@@ -47,9 +53,7 @@ function updateJson(file, change) {
     const copy = path.join(P.backup, `${prefix}-${stamp}.json`);
     fs.copyFileSync(file, copy);
     if (MAC) fs.chmodSync(copy, 0o600);
-    // Sadece bu programin yazdigi yedeklerden son 10 tanesi kalir.
-    const mine = new RegExp(`^${prefix}-\\d{8}-\\d{6}-\\d{3}\\.json$`);
-    fs.readdirSync(P.backup).filter(f => mine.test(f)).sort().reverse().slice(10).forEach(f => fs.unlinkSync(path.join(P.backup, f)));
+    backups(prefix).slice(10).forEach(f => fs.unlinkSync(f));   // son 10 tanesi kalir
   }
   fs.renameSync(tmp, file);
 }
@@ -94,6 +98,44 @@ const unprotect = MAC ? mac.unprotect : async enc => {
   if (enc.startsWith(mac.PREFIX)) throw new Error('Bu şifre Mac\'te kaydedilmiş, Windows\'ta açılamaz. Şifreyi yeniden gir.');
   return dpapiUnprotect(enc);
 };
+
+// ------------------------------------------------------------------ SAP sifresi
+// Windows'ta systems.json icinde duz metindir, cunku MCP sunucusu da oradan okur. Mac'te VPN sifresi gibi sifreli durur, ama ayri alanda
+// (passwordEnc): "password" alaninda olsaydi eski bir MCP sunucusu sifreli metni SAP'a yollar, hesap kilitlenirdi.
+
+const hasPassword = s => !!(s && (s.password || s.passwordEnc));
+const isRef = v => str(v).startsWith('env:');   // sifrenin kendisi degil, okunacagi ortam degiskeni
+
+/** Kayitta yazan sifre. Sifreli olan acilamazsa hata verir. */
+const savedPassword = async s => (s.password ? str(s.password) : s.passwordEnc ? unprotect(str(s.passwordEnc)) : '');
+
+/** Sifreyi kayda yazacak islev. Sifreleme beklettigi icin dosya acilmadan once hazirlanir. */
+async function passwordWriter(plain) {
+  const enc = MAC && !isRef(plain) ? await protect(plain) : '';
+  return s => { if (enc) { delete s.password; s.passwordEnc = enc; } else { delete s.passwordEnc; s.password = plain; } };
+}
+
+/** Ayni hesabin (sunucu, client, kullanici) ayni sifreyle kayitli obur adlari. */
+async function twinsOf(systems, name) {
+  const s = systems[name], pass = x => savedPassword(x).catch(() => null), out = [];
+  const others = Object.keys(systems).filter(k => k !== name && isObj(systems[k]) && hostOf(systems[k].url) === hostOf(s.url) && str(systems[k].client) === str(s.client) && norm(systems[k].user) === norm(s.user));
+  const mine = others.length ? await pass(s) : null;
+  if (mine !== null) for (const k of others) if (await pass(systems[k]) === mine) out.push(k);
+  return out;
+}
+
+/** Mac'te duz metin yazilmis SAP sifrelerini (elle, eski surumle ya da baska bilgisayardan) sifreler. Panelin yedekleri de cevrilir,
+ *  yoksa ayni sifreler orada okunur kalirdi. */
+async function sealSystems() {
+  if (!MAC) return;
+  for (const file of [P.systems, ...backups('systems')]) {
+    let map;
+    try { map = readJson(file).systems; } catch { continue; }   // bozuk dosyayi state() bildirir
+    const plain = [];
+    for (const [k, s] of Object.entries(map || {})) if (isObj(s) && s.password && !isRef(s.password)) plain.push([k, s.password, await passwordWriter(str(s.password))]);
+    if (plain.length) updateJson(file, root => { for (const [k, old, write] of plain) if (isObj(root.systems[k]) && root.systems[k].password === old) write(root.systems[k]); return root; }, false);
+  }
+}
 
 // ------------------------------------------------------------------ klasorler
 
@@ -230,7 +272,9 @@ async function openGui(name) {
   const [host, port] = entry.ms ? [entry.ms.host, entry.ms.port] : entry.server.split(':');
   // Mesaj sunucusunun portu kayitta yoksa denetlenecek bir sey yok, SAP GUI kendisi soyler.
   if (!entry.router && !(entry.ms && !+port) && !(await reachable(host, +port || 3200))) return { ok: false, unreachable: true, vpns, error: `${key} sunucusuna ulaşılamıyor, VPN bağlı olmayabilir` };
-  const password = str(s.password).startsWith('env:') ? str(env[s.password.slice(4)]) : str(s.password);
+  let password;
+  try { password = await savedPassword(s); } catch (e) { return { ok: false, error: `${key}: ${e.message}` }; }
+  if (isRef(password)) password = str(env[password.slice(4)]);
   if (!password) return { ok: false, error: `${key} için şifre kayıtlı değil` };
   if (MAC) {
     if (entry.router && !entry.routerPath) return { ok: false, error: `${key} için SAP Logon kaydındaki SAProuter adresi okunamadı` };
@@ -324,6 +368,7 @@ async function openVpn(type) {
 async function state() {
   const st = { root: P.root, folders: folders(), systems: [], vpns: [], detected: [], logon: [], errors: [] };
   let systems = {}, vpns = {};
+  try { await sealSystems(); } catch (e) { st.errors.push(`SAP şifreleri şifrelenemedi, dosyada düz metin duruyor: ${e.message}`); }
   try { systems = systemMap(); } catch (e) { st.errors.push(e.message); }
   try { vpns = readJson(P.vpn); } catch (e) { st.errors.push(e.message); }
   st.logon = logonEntries().map(e => ({ name: e.name, server: e.server, sid: e.sid })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
@@ -335,8 +380,8 @@ async function state() {
     st.systems.push({
       name: k, url: str(s.url), host: hostOf(str(s.url)), client: str(s.client), user: str(s.user), language: str(s.language),
       insecureTls: s.insecureTls === true, readOnly: s.readOnly === true, description: str(s.description), gui: str(s.gui),
-      auto: auto ? `${auto.name} (${auto.server})` : '', hasPassword: !!s.password, version: version(s),
-      same: names.filter(o => o !== k && hostOf(systems[o].url) === hostOf(s.url) && str(systems[o].client) === str(s.client) && norm(systems[o].user) === norm(s.user) && systems[o].password === s.password),
+      auto: auto ? `${auto.name} (${auto.server})` : '', hasPassword: hasPassword(s), version: version(s),
+      same: await twinsOf(systems, k),
       folders: st.folders.filter(f => norm(f.system) === norm(k)).map(f => f.label),
       vpns: vpnsOf(k),
     });
@@ -352,7 +397,7 @@ async function state() {
 }
 
 async function reveal(kind, name) {
-  if (kind === 'sap') return str((systemMap()[name] || {}).password);
+  if (kind === 'sap') return savedPassword(systemMap()[name] || {});
   const enc = (readJson(P.vpn)[name] || {}).passwordEnc;
   return enc ? unprotect(enc) : '';
 }
@@ -370,21 +415,20 @@ function checkEntry(map, req) {
 
 /** req: { old, name, version, force, syncPassword, form:{ url, client, user, password, language, insecureTls, readOnly, description, gui } }
  *  form.password bossa kayitli sifre korunur. */
-function saveSystem(req) {
+async function saveSystem(req) {
   const f = req.form;
   req.name = norm(req.name);
   const bad = checkEntry(systemMap(), req);
   if (bad) return bad;
   const fail = (field, error) => ({ ok: false, field, error });
   if (!f.user) return fail('user', 'Kullanıcı boş olamaz');
-  if (!f.password && !(req.old && (systemMap()[req.old] || {}).password)) return fail('password', 'Şifre boş olamaz');
+  if (!f.password && !(req.old && hasPassword(systemMap()[req.old]))) return fail('password', 'Şifre boş olamaz');
   if (!/^https?:\/\//i.test(f.url) || !hostOf(f.url)) return fail('url', 'Adres http:// ya da https:// ile başlamalı');
   if (!/^\d{3}$/.test(f.client)) return fail('client', 'Client 3 haneli olmalı');
 
-  const before = req.old ? systemMap()[req.old] || {} : {};
-  const twins = req.syncPassword && f.password
-    ? Object.entries(systemMap()).filter(([k, v]) => k !== req.old && isObj(v) && hostOf(v.url) === hostOf(before.url) && str(v.client) === str(before.client) && norm(v.user) === norm(before.user) && v.password === before.password).map(([k]) => k)
-    : [];
+  const all = systemMap();
+  const twins = req.syncPassword && f.password && isObj(all[req.old]) ? await twinsOf(all, req.old) : [];
+  const write = f.password ? await passwordWriter(f.password) : null;
   updateJson(P.systems, root => {
     root.systems = root.systems || {};
     if (req.old && req.old !== req.name) {
@@ -393,12 +437,12 @@ function saveSystem(req) {
     }
     const s = isObj(root.systems[req.name]) ? root.systems[req.name] : (root.systems[req.name] = {});
     for (const k of ['url', 'client', 'user']) setText(s, k, f[k]);
-    if (f.password) s.password = f.password;
+    if (write) write(s);
     setText(s, 'language', f.language.toUpperCase());
     for (const k of ['insecureTls', 'readOnly']) if (s[k] !== !!f[k]) s[k] = !!f[k];
     setText(s, 'description', f.description);
     setText(s, 'gui', f.gui);
-    for (const k of twins) root.systems[k].password = f.password;
+    for (const k of twins) if (isObj(root.systems[k])) write(root.systems[k]);
     return root;
   });
   if (req.old && req.old !== req.name) relink(req.old, req.name);

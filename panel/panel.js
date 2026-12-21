@@ -460,7 +460,7 @@
           h('div', { class: 'title' }, s.name, s.readOnly && h('span', {}, '  salt okunur')), h('div', { class: 'sub' }, `${s.user}  ·  ${s.host}`)), guiPill(s.name))) : h('p', { class: 'empty' }, 'Uyan sistem yok.');
     }
     drawInfo() {
-      if (!this.old) return h('p', { class: 'info' }, 'Kaydedince hem SAP GUI düğmesi hem Claude bu bilgiyi kullanır.');
+      if (!this.old) return h('p', { class: 'info' }, `Kaydedince hem SAP GUI düğmesi hem Claude bu bilgiyi kullanır.${MAC ? ' Şifre dosyada şifreli durur.' : ''}`);
       const s = this.item, v = vpnFor(s.name).map(x => x.name);
       const parts = [reach[s.name] ? h('b', {}, 'Ulaşılıyor') : h('b', { class: 'off' }, 'Şu an ulaşılamıyor')];
       if (v.length) parts.push(`VPN: ${v.join(', ')}`);

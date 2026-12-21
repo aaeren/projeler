@@ -100,7 +100,8 @@ async function arayuz() {
     assert(await p.ev(click('Kaydet')), 'Kaydet dugmesi');
     await p.until('document.querySelector("#toast.on") && /kaydedildi/.test(document.querySelector("#toast").textContent)', 'kaydedildi');
     assert.strictEqual(c.readJson(process.env.SAP_SYSTEMS_FILE).systems.dev.description, 'exe ile');
-    assert.strictEqual(c.readJson(process.env.SAP_SYSTEMS_FILE).systems.dev.password, 'p1', 'sifre korunmali');
+    assert.strictEqual(await c.reveal('sap', 'dev'), 'p1', 'sifre korunmali');
+    assert.strictEqual(/"p1"/.test(fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8')), !MAC, 'Mac\'te dosyada sifreli');
     await p.shot('2-sap');
 
     await p.ev('document.querySelector("[data-tab=vpn]").click()');

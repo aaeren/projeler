@@ -83,34 +83,35 @@ test('durum: klasor, eslesme, ayni hesap, sifre sizmaz', async () => {
 
 test('sifre degisimi: bos birakilan korunur, istenirse ikiz kayit da degisir, bilinmeyen alan kalir', async () => {
   let v = (await c.state()).systems.find(x => x.name === 'ornek').version;
-  assert.equal(c.saveSystem({ old: 'ornek', name: 'ornek', version: v, form: form({ user: 'U2' }) }).ok, true);
-  assert.deepEqual([r('cfg/systems.json').systems.ornek.password, r('cfg/systems.json').systems.ornek.ekstra], ['p1', 5]);
+  assert.equal((await c.saveSystem({ old: 'ornek', name: 'ornek', version: v, form: form({ user: 'U2' }) })).ok, true);
+  assert.deepEqual([await c.reveal('sap', 'ornek'), r('cfg/systems.json').systems.ornek.ekstra], ['p1', 5]);
   reset();
   v = (await c.state()).systems.find(x => x.name === 'ornek').version;
-  assert.deepEqual(c.saveSystem({ old: 'ornek', name: 'ornek', version: v, syncPassword: true, form: form({ password: 'yeni"ş' }) }).also, ['ornek-http']);
-  const s = r('cfg/systems.json').systems;
-  assert.deepEqual([s.ornek.password, s['ornek-http'].password, s['ornek-qa'].password], ['yeni"ş', 'yeni"ş', 'p1']);
+  assert.deepEqual((await c.saveSystem({ old: 'ornek', name: 'ornek', version: v, syncPassword: true, form: form({ password: 'yeni"ş' }) })).also, ['ornek-http']);
+  assert.deepEqual(await Promise.all(['ornek', 'ornek-http', 'ornek-qa'].map(k => c.reveal('sap', k))), ['yeni"ş', 'yeni"ş', 'p1']);
+  // Windows'ta MCP sunucusu icin duz metin, Mac'te sifreli
+  assert.equal(r('cfg/systems.json').systems.ornek.password, MAC ? undefined : 'yeni"ş');
 });
 
 test('ad degisimi klasoru, VPN\'i ve varsayilani da duzeltir, sira korunur', async () => {
   const v = (await c.state()).systems.find(x => x.name === 'ornek').version;
-  assert.equal(c.saveSystem({ old: 'ornek', name: 'Ornek-Dev', version: v, form: form() }).ok, true);
+  assert.equal((await c.saveSystem({ old: 'ornek', name: 'Ornek-Dev', version: v, form: form() })).ok, true);
   assert.deepEqual([Object.keys(r('cfg/systems.json').systems)[0], r('cfg/systems.json').defaultSystem], ['ornek-dev', 'ornek-dev']);
   assert.equal(fs.readFileSync(path.join(T, 'kok/musteri/ornek/app/.mcp.json'), 'utf8'), mcp('ornek-dev'));
   assert.deepEqual(r('cfg/vpn/vpn.json').ornek.sap_systems, ['ornek-dev', 'ornek-qa']);
 });
 
 test('hatali giris ve cakisma yazmaz', async () => {
-  const before = fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8');
   const v = (await c.state()).systems.find(x => x.name === 'ornek').version;
+  const before = fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8');
   const t = (name, f, extra) => c.saveSystem({ old: 'ornek', name, version: v, form: form(f), ...extra });
-  assert.equal(t('satıcı').field, 'name');
-  assert.equal(t('yalin').field, 'name');
-  assert.equal(t('ornek', { url: '10.0.0.1' }).field, 'url');
-  assert.equal(t('ornek', { client: '1' }).field, 'client');
-  assert.equal(t('ornek', { user: '' }).field, 'user');
-  assert.equal(c.saveSystem({ old: null, name: 'yeni', form: form() }).field, 'password');
-  assert.equal(t('ornek', {}, { version: 'eski' }).conflict, true);
+  assert.equal((await t('satıcı')).field, 'name');
+  assert.equal((await t('yalin')).field, 'name');
+  assert.equal((await t('ornek', { url: '10.0.0.1' })).field, 'url');
+  assert.equal((await t('ornek', { client: '1' })).field, 'client');
+  assert.equal((await t('ornek', { user: '' })).field, 'user');
+  assert.equal((await c.saveSystem({ old: null, name: 'yeni', form: form() })).field, 'password');
+  assert.equal((await t('ornek', {}, { version: 'eski' })).conflict, true);
   assert.equal(fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8'), before);
 });
 
@@ -221,14 +222,22 @@ macTest('mac: SAP GUI biletle acilir, sifre reddedilince hic acilmaz', async () 
   const s = await fakeSap(200, 'AjExMDAgAA9wb3J0YWw6dGVzdA==');
   w('logon.xml', `<Service type="SAPGUI" name="Dev" systemid="ABC" server="127.0.0.1:${s.port}"/>`);
   w('cfg/systems.json', { systems: { a: { url: s.url, user: 'U', password: 'a&b ş', client: '100' } } });
+  await c.state();   // sifre artik dosyada sifreli
+  assert.match(r('cfg/systems.json').systems.a.passwordEnc, /^mac1:/);
   assert.deepEqual(await c.openGui('a'), { ok: true, name: 'a', entry: 'Dev' });
+  assert.match(s.seen[0], / U:a&b ş$/);
   for (let i = 0; i < 150 && !fs.existsSync(out); i++) await new Promise(x => setTimeout(x, 100));
   const got = fs.readFileSync(out, 'utf8');
   assert.match(got, /^600\n\[System\]/);
   assert.match(got, /at="MYSAPSSO2=AjEx/);
   assert.ok(!got.includes('a&b'));
-  s.close();
   fs.rmSync(out);
+  // Acilamayan sifre: SAP'a hicbir sey gonderilmez.
+  const asked = s.seen.filter(x => x.includes('reentranceticket')).length;
+  w('cfg/systems.json', { systems: { a: { url: s.url, user: 'U', passwordEnc: 'mac1:AAAA', client: '100' } } });
+  assert.match((await c.openGui('a')).error, /yeniden gir/);
+  assert.equal(s.seen.filter(x => x.includes('reentranceticket')).length, asked);
+  s.close();
   const no = await fakeSap(401, '');
   w('logon.xml', `<Service type="SAPGUI" name="Dev" systemid="ABC" server="127.0.0.1:${no.port}"/> `);
   w('cfg/systems.json', { systems: { a: { url: no.url, user: 'U', password: 'x', client: '100' } } });
@@ -256,6 +265,33 @@ macTest('mac: SAP GUI for Java dogru dizgiyle acilir, router ve en yeni surum ku
   await assert.rejects(c.openGui('a'), /kod 3/);
   fs.rmSync(path.join(T, 'uygulamalar'), { recursive: true });
   assert.match((await c.openGui('a')).error, /SAP GUI for Java bulunamadı/);
+});
+
+macTest('mac: SAP sifreleri de sifreli durur, duz yazilmis olanlar ve yedekler cevrilir', async () => {
+  const files = () => [c.P.systems, ...fs.readdirSync(c.P.backup).filter(f => /^systems-\d/.test(f)).map(f => path.join(c.P.backup, f))];
+  const plain = () => files().filter(f => /Gizli|baska|Yeni=1/.test(fs.readFileSync(f, 'utf8')));
+  const e = { url: 'https://h', client: '100', user: 'U' };
+  w('cfg/systems.json', { systems: { a: { ...e, password: 'Gizli&ş1', not: 1 }, b: { ...e, url: 'http://h:8000', password: 'Gizli&ş1' }, c: { ...e, password: 'baska' }, d: { ...e, password: 'env:SIFREM' } } });
+  c.updateJson(c.P.systems, x => x);   // eski surumun biraktigi gibi duz metinli bir yedek
+  assert.ok(plain().length >= 2);
+  const s = await c.state();
+  assert.deepEqual([s.errors, s.systems.map(x => [x.name, x.hasPassword, x.same])], [[], [['a', true, ['b']], ['b', true, ['a']], ['c', true, []], ['d', true, []]]]);
+  assert.deepEqual(plain(), []);
+  for (const f of files()) assert.equal(fs.statSync(f).mode & 0o077, 0, f);
+  const now = r('cfg/systems.json').systems;
+  assert.deepEqual([now.a.password, now.a.not, now.d.password, now.d.passwordEnc], [undefined, 1, 'env:SIFREM', undefined]);
+  assert.deepEqual(await Promise.all(['a', 'c', 'd'].map(k => c.reveal('sap', k))), ['Gizli&ş1', 'baska', 'env:SIFREM']);
+  const before = fs.readFileSync(c.P.systems, 'utf8');
+  await c.state();
+  assert.equal(fs.readFileSync(c.P.systems, 'utf8'), before, 'cevrilecek bir sey yokken dosyaya dokunulmaz');
+  // Panelden degistirme
+  const save = (password, extra) => c.saveSystem({ old: 'a', name: 'a', force: true, form: form({ ...e, password }), ...extra });
+  assert.deepEqual((await save('Yeni=1', { syncPassword: true })).also, ['b']);
+  assert.deepEqual([await Promise.all(['a', 'b', 'c'].map(k => c.reveal('sap', k))), plain()], [['Yeni=1', 'Yeni=1', 'baska'], []]);
+  await save('');
+  assert.equal(await c.reveal('sap', 'a'), 'Yeni=1');
+  await save('env:SIFREM');
+  assert.deepEqual([r('cfg/systems.json').systems.a.password, r('cfg/systems.json').systems.a.passwordEnc], ['env:SIFREM', undefined]);
 });
 
 macTest('mac: sifre dosyasi korumali, baska anahtarla ve Windows sifresiyle acilmaz', async () => {
