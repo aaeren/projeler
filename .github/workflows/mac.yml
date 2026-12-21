@@ -47,6 +47,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: bash exe/dene-mac.sh
+      - name: Bildirimden kod okuma
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node deneme/bildirim-dene-mac.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
