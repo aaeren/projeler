@@ -200,16 +200,24 @@
     if (r) toast(r.ok ? `${r.program} açılıyor` : r.error);
   }
 
-  /** Panoya kopyalar. Sifrenin acilmasi mesgul bilgisayarda uzayabilir, dugme bitene kadar doner. */
+  let copying = Promise.resolve();
+  /** Panoya kopyalar. Sifrenin acilmasi mesgul bilgisayarda uzayabilir: dugme bitene kadar doner, o sirada istenen baska kopya bunu bekler
+   *  (panoda son basilan kalir). Dugme "disabled" yapilmaz, klavyeyle gelenin odagi kaybolurdu. */
   async function copy(args, done, b) {
-    const face = b && [...b.childNodes];
-    if (b) { b.disabled = true; b.replaceChildren(h('span', { class: 'spin' })); }
-    const ok = await attempt(() => call('copy', args), args.secret ? 'Şifre kopyalanamadı' : 'Kopyalanamadı');
+    if (b) {
+      if (b.busy) return;
+      b.busy = true;
+      clearTimeout(b.timer);
+      b.face = b.face || [...b.childNodes];
+      b.replaceChildren(h('span', { class: 'spin' }));
+    }
+    copying = copying.catch(() => {}).then(() => call('copy', args));
+    const ok = await attempt(() => copying, args.secret ? 'Şifre kopyalanamadı' : 'Kopyalanamadı');
     if (ok) toast(done);
     if (!b) return;
-    b.disabled = false;
-    b.replaceChildren(...(ok ? [icon('')] : face));
-    if (ok) setTimeout(() => b.replaceChildren(...face), 1500);
+    b.busy = false;
+    b.replaceChildren(...(ok ? [icon('')] : b.face));
+    if (ok) b.timer = setTimeout(() => b.replaceChildren(...b.face), 1500);
   }
   const passwordName = (kind, name) => `${name} ${kind === 'vpn' ? 'VPN' : 'SAP'} şifresi`;
   const copyUser = (x, b) => copy({ text: x.user }, `${x.name} kullanıcısı kopyalandı`, b);
@@ -368,7 +376,12 @@
         [['Kaydet', 'primary', 'save'], ['Kaydetme', '', 'drop'], ['Vazgeç', 'quiet', null]]);
       return a === 'drop' || (a === 'save' && this.save());
     }
-    async open(item, fresh) { if (await this.leave()) { this.edit(item, fresh); this.draw(); } }
+    async open(item, fresh) {
+      if (!await this.leave()) return;
+      // leave() kaydettiyse listedeki kayit yenilenmistir, eskisiyle acilirsa sonraki kayit "degismis" sanilirdi.
+      this.edit((!fresh && this.saved().find(x => x.name === item.name)) || item, fresh);
+      this.draw();
+    }
     async add() { if (await this.leave()) { this.edit(null, true); this.draw(); this.input('user').focus(); } }
     input(key) { return main.querySelector(`[data-key="${key}"]`); }
 
@@ -449,10 +462,11 @@
       return h('div', { class: 'f full' }, h('div', { class: 'label' }, label), box);
     }
 
+    save() { return this.hold(() => this.store()); }
     /** Sifreleme bir saniyeyi bulabilir: ikinci basis yeni bir kayit baslatmaz, o sirada yazilan kaybolmasin diye form da bekler. */
-    save() {
+    hold(fn) {
       if (!this.saving) {
-        this.saving = this.store().finally(() => {
+        this.saving = fn().finally(() => {
           this.saving = null;
           this.drawBar();
           const i = this.error && this.error.field && this.input(this.error.field);
@@ -504,8 +518,10 @@
         if (!await this.leave()) return;
         if (!await ask('SAP şifreleri şifrelensin mi?', 'Şu an dosyayı açan herkes şifreleri okuyabilir. Şifrelenince yalnızca bu bilgisayardaki hesabın açabilir, yeni bilgisayara geçersen yeniden girmen gerekir, o yüzden bir şifre yöneticisinde de sakla. Claude\'u SAP\'a bağlıyorsan önce abap-mcp-unified\'ı bütün projelerde güncelle, eski sürümüyle Claude SAP\'a bağlanamaz. Eski sürümle açık kalan Projeler ve VS Code pencereleri de yenilenene kadar şifreleri silinmiş gibi görür.', [['Şifrele', 'primary', true], ['Vazgeç', 'quiet', false]])) return;
         b.disabled = true;
-        if (await attempt(() => call('seal'))) { await this.reloadTo(this.old); toast('SAP şifreleri artık şifreli'); }
+        b.textContent = 'Şifreleniyor';
+        await this.hold(async () => { if (await attempt(() => call('seal'))) { await this.reloadTo(this.old); toast('SAP şifreleri artık şifreli'); } });
         b.disabled = false;
+        b.textContent = 'Şifrele';
       } }, 'Şifrele'));
     }
     toForm(s) {

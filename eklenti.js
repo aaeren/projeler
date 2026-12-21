@@ -110,7 +110,11 @@ async function handle(cmd, a) {
     case 'phoneStart':
       if (phone.status().phase === 'onay') askConsent(); else phone.start(c.P.root);
       return phone.status();
-    default: return c.handle(cmd, a);
+    default: {
+      const r = await c.handle(cmd, a);
+      if (side && /^(save|delete|seal|folderSystem)/.test(cmd)) side.refresh();   // soldaki liste kullaniciyi ve sifre simgesini gosterir
+      return r;
+    }
   }
 }
 

@@ -130,6 +130,13 @@ async function arayuz() {
     await p.until(`${openDialog} && /Şifre kopyalanamadı.*Pano dolu/.test(${openDialog}.textContent)`, 'kopyalama hatasi');
     assert(await p.ev(click('Tamam')));
     assert.strictEqual(await p.ev('document.querySelector(".split h1").textContent'), 'dev', 'satirdaki dugme kaydi acmamali');
+    // Sifre kopyalanirken kullaniciya basilirsa o sonra kopyalanir. Ust uste basista simge geri gelir, klavyenin odagi dugmede kalir.
+    const [keyIcon, order] = [`${row('dev')}.querySelectorAll(".hov .mini")[1]`, 'document.querySelector("#toast").textContent'];
+    const face = await p.ev(`${keyIcon}.innerHTML`);
+    assert.deepStrictEqual(await p.ev(`(async () => { const b = ${keyIcon}, log = []; b.focus(); b.click(); b.click(); b.previousSibling.click();
+      for (let i = 0; i < 40; i++) { const t = ${order}; if (log.at(-1) !== t) log.push(t); await new Promise(r => setTimeout(r, 25)); } log.push(document.activeElement === b); b.click(); return log.slice(-3); })()`), ['dev SAP şifresi kopyalandı', 'dev kullanıcısı kopyalandı', true]);
+    await p.until(`${keyIcon}.innerHTML === ${JSON.stringify(face)}`, 'simge geri gelmeli');
+    assert.deepStrictEqual([copied.splice(2).length, await p.ev('yazilan.splice(3)')], [2, ['', 'DEVUSER', '']]);
     assert.deepStrictEqual([copied.splice(0), await p.ev('yazilan.splice(0)')], [[{ secret: true, kind: 'sap', name: 'dev' }, { secret: true, kind: 'sap', name: 'qa' }], ['DEVUSER', '', '']]);
     await p.ev('navigator.clipboard.writeText = async () => { throw new Error("izin yok"); }; true');
     await p.ev('document.querySelector("[aria-label=\'Kullanıcı kopyala\']").click()');
@@ -140,6 +147,7 @@ async function arayuz() {
     await p.until(`${openDialog} && /şifrelensin mi/.test(${openDialog}.textContent)`, 'sifreleme sorusu');
     assert(clear(), 'cevap verilmeden cevrilmemeli');
     await p.ev(`[...${openDialog}.querySelectorAll("button")].find(x => x.textContent === "Şifrele").click()`);
+    await p.until('document.querySelector(".detail").inert', 'sifrelenirken form bekler');
     await p.until('!document.querySelector(".notice")', 'uyari kalkar');
     assert.deepStrictEqual([clear(), await c.reveal('sap', 'dev'), await c.reveal('sap', 'qa')], [false, 'p1', 'p1']);
 
@@ -261,7 +269,8 @@ async function omur() {
 
   // Calisan kopya baska bir surum: VPN'e baglaniyorsa kalir, yoksa kapanir ve yerine yenisi gecer. /kapan bilmeyen eskisi zorla kapatilir.
   const { RUN } = require('../vpn-ortak.js'), first = lock.pid;
-  w('uygulama/uygulama.json', { ...lock, root: 'eski' });
+  assert.strictEqual(lock.root, `${path.join(__dirname, '..')}|${require('../package.json').version}`);
+  w('uygulama/uygulama.json', { ...lock, root: `${path.join(__dirname, '..')}|0.0.1` });
   fs.mkdirSync(path.dirname(RUN), { recursive: true });
   fs.writeFileSync(RUN, JSON.stringify({ pid: first }));
   await run();

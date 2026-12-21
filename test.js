@@ -151,6 +151,10 @@ test('VPN sifresi sifreli durur ve geri acilir', async () => {
   const v = (await c.state()).vpns.find(x => x.name === 'yalin-vpn');
   await c.saveVpn({ old: 'yalin-vpn', name: 'yalin-vpn', version: v.version, form: { ...f, password: '', user: 'veli' } });
   assert.deepEqual([r('cfg/vpn/vpn.json')['yalin-vpn'].user, r('cfg/vpn/vpn.json')['yalin-vpn'].passwordEnc], ['veli', enc]);
+  // Dosyaya elle duz metin yazilmis sifre: panelden yenisi girilince gider, gosterilen ve kopyalanan da yenisidir
+  c.updateJson(c.P.vpn, x => { x['yalin-vpn'].password = 'elle'; return x; });
+  assert.equal((await c.saveVpn({ old: 'yalin-vpn', name: 'yalin-vpn', force: true, form: { ...f, password: 'Yeni=1' } })).ok, true);
+  assert.deepEqual([await c.reveal('vpn', 'yalin-vpn'), r('cfg/vpn/vpn.json')['yalin-vpn'].password], ['Yeni=1', undefined]);
 });
 
 test('GUI: ulasilamayan sistemde giris denenmez, ulasilanda dogru komut gider', async () => {
@@ -290,7 +294,9 @@ test('SAP sifreleri sifreli durur, duz yazilmis olanlar ve yedekler cevrilir', a
   let s = await c.state();
   assert.deepEqual([s.clear, s.sealed, plain().length >= 2, r('cfg/systems.json').systems.a.password], [true, false, true, 'Gizli&ş1']);
   c.updateJson(c.P.systems, x => { delete x.systems.z; return x; });
+  fs.copyFileSync(c.P.systems, `${c.P.systems}.yeni`);   // 1.5.0 kaydederken yarida kalmis
   await c.handle('seal');
+  assert.equal(fs.existsSync(`${c.P.systems}.yeni`), false);
   s = await c.state();
   assert.deepEqual([s.errors, s.clear, s.sealed, s.systems.map(x => [x.name, x.hasPassword])], [[], false, true, [['a', true], ['b', true], ['c', true], ['d', true]]]);
   assert.deepEqual([await c.handle('twins', { name: 'a' }), await c.handle('twins', { name: 'c' })], [['b'], []]);
@@ -356,6 +362,21 @@ winTest('acilamayan sifre: neden soylenir, SAP GUI acilmaz, dosya bozulmaz', asy
   const enc = await c.protectAll(hard);
   w('cfg/systems.json', { systems: Object.fromEntries(enc.map((p, i) => [`s${i}`, { ...e, user: `U${i}`, passwordEnc: p }])) });
   assert.deepEqual(await Promise.all(hard.map((_, i) => c.reveal('sap', `s${i}`))), hard);
+});
+
+winTest('PowerShell engelliyse panel yine acilir, sifre isleri nedenini soyler', async () => {
+  const [enc] = await c.protectAll(['Gizli']);
+  w('cfg/systems.json', { sifreli: true, systems: { a: { url: 'https://h', client: '100', user: 'U', passwordEnc: enc } } });
+  w('bozuk/System32/WindowsPowerShell/v1.0/powershell.exe', 'exe degil');   // Windows bunu baslatmayi reddeder
+  const { env } = process, keep = [env.SystemRoot, env.SAP_PANEL_VPN_LISTE];
+  env.SystemRoot = path.join(T, 'bozuk');
+  delete env.SAP_PANEL_VPN_LISTE;
+  try {
+    c.warmCopy();
+    const s = await c.state();
+    assert.deepEqual([s.errors, s.systems.map(x => x.name)], [[], ['a']]);
+    for (const f of [() => c.copySecret({ kind: 'sap', name: 'a' }), () => c.reveal('sap', 'a')]) await assert.rejects(f(), /Windows PowerShell açılamadı \(/);
+  } finally { [env.SystemRoot, env.SAP_PANEL_VPN_LISTE] = keep; }
 });
 
 winTest('sifre panoya kopyalanir, Windows pano gecmisine girmez', async () => {

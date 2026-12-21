@@ -14,7 +14,7 @@ const EXE = path.join(OUT, 'Projeler.exe');
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 // Exe'ye girenler. telefon.js, liste.js ve eklenti.js VS Code'a ozel, girmez. Adinda mac olanlar yalnizca istendikleri icin var, calismazlar.
 const FILES = ['cekirdek.js', 'mac.js', 'vpn.js', 'vpn-ortak.js', 'vpn-mac.js', 'forti.js', 'forti.ps1', 'checkpoint.js', 'checkpoint-mac.js', 'checkpoint.ps1',
-  'panel/panel.js', 'panel/panel.css', 'simge.png', 'exe/uygulama.js', 'exe/baslat.js'];
+  'panel/panel.js', 'panel/panel.css', 'simge.png', 'package.json', 'exe/uygulama.js', 'exe/baslat.js'];
 const version = require('../package.json').version;
 
 /** Exe'ye giren her dosyanin require ettigi yerel dosya da exe'de olmali. */

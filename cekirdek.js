@@ -29,8 +29,8 @@ function readJson(file) {
   const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   try { v = JSON.parse(text); } catch (e) {
     // Node'un mesaji hatanin cevresindeki metni de yazar, orada sifre olabilir: yalnizca yeri soylenir.
-    const at = /line (\d+) column (\d+)/.exec(e.message);
-    throw new Error(`${path.basename(file)} okunamadı, JSON biçimi bozuk${at ? ` (satır ${at[1]}, sütun ${at[2]})` : ''}. Eksik tırnak ya da virgül olabilir.`);
+    const at = /position (\d+)/.exec(e.message), before = at && text.slice(0, at[1]).split('\n');
+    throw new Error(`${path.basename(file)} okunamadı, JSON biçimi bozuk${at ? ` (satır ${before.length}, sütun ${before.at(-1).length + 1})` : ''}. Eksik tırnak ya da virgül olabilir.`);
   }
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${path.basename(file)} beklenen biçimde değil`);
   return v;
@@ -109,12 +109,14 @@ function setText(o, key, value) { if (value === '') delete o[key]; else if (str(
 function startPowershell(script) {
   const exe = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   // PSModulePath: PowerShell 7'den acilan programa kalan yol, Windows PowerShell'e yanlis moduller yukletir ve hicbir sifre acilmaz.
-  const child = spawn(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, env: { ...env, PSModulePath: undefined } });
-  let out = '', err = '', late = false;
+  let child, out = '', err = '', late = false;
+  const blocked = e => new Error(`Windows PowerShell açılamadı (${e.code || e.message})`);
+  // Sirketin kurali PowerShell'i engelliyorsa spawn olay gondermez, hata firlatir.
+  try { child = spawn(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, env: { ...env, PSModulePath: undefined } }); } catch (e) { throw blocked(e); }
   const done = new Promise((resolve, reject) => {
     child.stdout.on('data', d => { out += d; });
     child.stderr.on('data', d => { err += d; });
-    child.on('error', reject);
+    child.on('error', e => reject(blocked(e)));
     child.on('close', code => (code === 0 ? resolve(out.trim()) : reject(new Error(late ? 'Windows PowerShell 30 saniyede cevap vermedi. Yeniden dene.' : err.trim().split('\n')[0] || `PowerShell ${code}`))));
   });
   done.catch(() => {});                 // onceden acilan surec kullanilmadan biterse
@@ -125,7 +127,7 @@ function startPowershell(script) {
     return done.finally(() => clearTimeout(timer));
   } };
 }
-const powershell = (script, input = '') => startPowershell(script).run(input);
+const powershell = async (script, input = '') => startPowershell(script).run(input);
 
 // Dosyadaki sifreyi yalnizca bu Windows hesabi acabilir (DPAPI). Bicim ConvertFrom-SecureString ile ayni, MCP sunucusu da oyle okur.
 // Mac'te Anahtar Zinciri (mac.js). PowerShell'in acilmasi yarim saniye surer, o yuzden sifreler liste olarak tek seferde islenir.
@@ -223,6 +225,7 @@ async function sealSystems(asked) {
       return n ? root : null;   // baska bir pencere bizden once cevirmis olabilir
     }, false);
   }
+  if (asked) fs.rmSync(`${P.systems}.yeni`, { force: true });   // 1.5.0'in yarida kalmis kaydi, sifreler icinde duz metin
 }
 
 // ------------------------------------------------------------------ klasorler
@@ -505,7 +508,8 @@ let spare = null;   // siradaki kopyalama icin girdisini bekleyen PowerShell
  *  Bir kopyalama yapip biter. Bu program kapaninca girdisi kapanir, o da kendiliginden biter. */
 function warmCopy() {
   if (MAC || (spare && spare.child.exitCode === null && spare.child.signalCode === null)) return;
-  spare = startPowershell(PS_COPY);
+  spare = null;
+  try { spare = startPowershell(PS_COPY); } catch { return; }   // engelliyse panel yine acilir, neden kopyalarken soylenir
   for (const s of [spare.child, ...spare.child.stdio]) s.unref();   // program bunu beklemeden bitebilsin
 }
 
@@ -522,7 +526,7 @@ async function copyNow(a) {
   if (MAC) return mac.copy(plain || await unprotect(enc));
   if (enc && !DPAPI.test(enc)) throw cannotOpen(enc);
   warmCopy();
-  const p = spare;
+  const p = spare || startPowershell(PS_COPY);
   spare = null;
   for (const s of [p.child, ...p.child.stdio]) s.ref();
   const r = await p.run(enc ? `enc ${enc}` : `acik ${utf16(plain)}`).finally(warmCopy);
@@ -616,7 +620,7 @@ async function saveVpn(req) {
     if (req.old && req.old !== req.name) root = renameKey(root, req.old, req.name);
     const v = isObj(root[req.name]) ? root[req.name] : (root[req.name] = {});
     for (const k of ['type', 'tunnel', 'site', 'user']) setText(v, k, f[k]);
-    if (enc) v.passwordEnc = enc;
+    if (enc) { delete v.password; v.passwordEnc = enc; }
     setText(v, 'otp', f.otp);
     if (JSON.stringify(v.sap_systems || []) !== JSON.stringify(f.systems)) v.sap_systems = f.systems;
     setText(v, 'note', f.note);

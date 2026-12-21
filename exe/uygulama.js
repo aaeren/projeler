@@ -12,6 +12,7 @@ const mac = require('../mac.js');
 
 const { MAC } = mac;
 const ROOT = path.join(__dirname, '..');
+const ID = `${ROOT}|${require('../package.json').version}`;   // kaynaktan calisirken guncelleme klasoru degil surumu degistirir
 const DIR = process.env.PROJELER_UYGULAMA_DIR || (MAC ? mac.dataDir() : path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Projeler'));
 const LOCK = path.join(DIR, 'uygulama.json');
 const LOG = path.join(DIR, 'uygulama.log');
@@ -270,7 +271,7 @@ function start(opt = {}) {
     server.listen(0, '127.0.0.1', () => {
       port = server.address().port;
       const url = `http://127.0.0.1:${port}/?t=${token}`;
-      if (opt.lock) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(LOCK, JSON.stringify({ pid: process.pid, port, token, root: ROOT })); }
+      if (opt.lock) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(LOCK, JSON.stringify({ pid: process.pid, port, token, root: ID })); }
       log('acildi', `port ${port}`);
       if (opt.window !== false) openWindow(url);
       checkIdle();
@@ -293,7 +294,7 @@ async function running() {
 
 /** Calisan kopya baska bir surumse onu kapatir: yoksa yeni indirilen exe'ye cift tiklamak eskisini one getirirdi. VPN'e baglaniyorsa dokunmaz. */
 async function replace(other) {
-  if (other.root === ROOT || require('../vpn-ortak.js').connecting(other.pid)) return false;
+  if (other.root === ID || require('../vpn-ortak.js').connecting(other.pid)) return false;
   const status = await fetch(`http://127.0.0.1:${other.port}/kapan?t=${other.token}`, { method: 'POST', signal: AbortSignal.timeout(3000) }).then(r => r.status, () => 0);
   log('eski surum kapatiliyor', String(other.pid), String(status));
   if (status === 409) return false;
