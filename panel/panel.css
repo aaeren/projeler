@@ -70,7 +70,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .columns h2 .icon { color: var(--accent); }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .columns .card { padding: 5px; }
-.row { display: flex; align-items: center; gap: 2px; border-radius: 7px; min-height: 48px; padding-right: 6px; }
+.row { position: relative; display: flex; align-items: center; gap: 2px; border-radius: 7px; min-height: 48px; padding-right: 6px; }
 .row:hover { background: var(--hover); }
 .row.sel { background: var(--soft); }
 .row > .main { flex: 1; min-width: 0; align-self: stretch; padding: 5px 6px 5px 11px; border-radius: 7px; display: flex; flex-direction: column; justify-content: center; }
@@ -79,8 +79,12 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .row .title span { font-weight: 400; color: var(--muted); }
 .row .sub { font-size: 12px; color: var(--muted); }
 .row .sub.bad { color: var(--danger); }
-.row .more { opacity: 0; }
-.row:hover .more, .row .more:focus-visible { opacity: 1; }
+/* satirin ustune gelince cikan dugmeler: gizliyken yer kaplamaz ama Tab ile ulasilir (display: none olsa ulasilmazdi) */
+.hov { position: absolute; opacity: 0; pointer-events: none; flex: none; }
+div.hov { display: flex; }
+.row:hover > .hov, .row > .hov:focus-visible, .row > .hov:has(:focus-visible), .list .row.sel > .hov { position: static; opacity: 1; pointer-events: auto; }
+.mini[disabled] { cursor: default; }
+.mini .spin { margin: 0; }
 .empty { padding: 70px 0; text-align: center; color: var(--muted); grid-column: 1 / -1; }
 
 /* liste ve ayrinti */
@@ -90,6 +94,8 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .list h3 { margin: 14px 11px 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .list h3:first-child { margin-top: 6px; }
 .list .row { cursor: pointer; }
+.notice { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-top: 1px solid var(--line); font-size: 13px; }
+.notice .btn { margin-left: auto; }
 .side-foot { padding: 10px; border-top: 1px solid var(--line); }
 .side-foot .btn { width: 100%; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1.5px solid var(--muted); margin-left: 10px; }
@@ -148,6 +154,7 @@ dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap
 ::-webkit-scrollbar-thumb { background: var(--field-line); border-radius: 5px; border: 3px solid transparent; background-clip: content-box; }
 
 @media (max-width: 960px) { .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: 240px minmax(0, 1fr); } }
+@media (min-width: 701px) and (max-width: 960px) { .hov:has(+ .pill) .user { display: none; } }   /* sistem adi okunsun, kullanici formdan da kopyalanir */
 @media (max-width: 700px) {
   #app { padding: 10px 14px 14px; }
   .split { grid-template-columns: 1fr; grid-template-rows: minmax(140px, 34%) minmax(0, 1fr); }

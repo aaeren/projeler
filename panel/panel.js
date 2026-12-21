@@ -21,7 +21,7 @@
     waiting.delete(m.id);
     if (m.error) w.fail(new Error(m.error)); else w.ok(m.result);
   });
-  const attempt = async fn => { try { return await fn(); } catch (e) { await ask('İşlem yapılamadı', e.message, [['Tamam', 'primary', true]]); return undefined; } };
+  const attempt = async (fn, title = 'İşlem yapılamadı') => { try { return await fn(); } catch (e) { await ask(title, e.message, [['Tamam', 'primary', true]]); return undefined; } };
 
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
@@ -46,6 +46,9 @@
     e712: 'M3 8h.01M8 8h.01M13 8h.01',
     e8c8: 'M5.6 5.6h7.8v7.8H5.6zM10.4 5.6v-3H2.6v7.8h3',
     e7b3: 'M1.4 8S3.8 3.6 8 3.6 14.6 8 14.6 8 12.2 12.4 8 12.4 1.4 8 1.4 8M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4',
+    e8d7: 'M10.2 9.2a3.6 3.6 0 1 0-3.4-2.4L2 11.6V14h2.4v-1.6H6v-1.6h1.6zM11.2 4.8h.01',
+    e77b: 'M8 7.6a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6M2.9 13.8c0-2.6 2.3-4 5.1-4s5.1 1.4 5.1 4z',
+    e73e: 'M3 8.4 6.4 11.8 13 4.8',
     ed1a: 'M1.4 8S3.8 3.6 8 3.6 14.6 8 14.6 8 12.2 12.4 8 12.4 1.4 8 1.4 8M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4M2.6 13.4 13.4 2.6',
   };
   function drawn(g) {
@@ -197,6 +200,30 @@
     if (r) toast(r.ok ? `${r.program} açılıyor` : r.error);
   }
 
+  /** Panoya kopyalar. Sifrenin acilmasi mesgul bilgisayarda uzayabilir, dugme bitene kadar doner. */
+  async function copy(args, done, b) {
+    const face = b && [...b.childNodes];
+    if (b) { b.disabled = true; b.replaceChildren(h('span', { class: 'spin' })); }
+    const ok = await attempt(() => call('copy', args), args.secret ? 'Şifre kopyalanamadı' : 'Kopyalanamadı');
+    if (ok) toast(done);
+    if (!b) return;
+    b.disabled = false;
+    b.replaceChildren(...(ok ? [icon('')] : face));
+    if (ok) setTimeout(() => b.replaceChildren(...face), 1500);
+  }
+  const passwordName = (kind, name) => `${name} ${kind === 'vpn' ? 'VPN' : 'SAP'} şifresi`;
+  const copyUser = (x, b) => copy({ text: x.user }, `${x.name} kullanıcısı kopyalandı`, b);
+  /** Kayitli sifreyi kopyalar. Acik formda kaydedilmemis yeni bir sifre varsa hangisinin kopyalandigini soyler. */
+  function copyPassword(kind, name, b) {
+    const typed = pages[kind].old === name && pages[kind].form.password;
+    return copy({ secret: true, kind, name }, typed ? `${name} için kayıtlı şifre kopyalandı. Yazdığın yeni şifre henüz kaydedilmedi.` : `${passwordName(kind, name)} kopyalandı`, b);
+  }
+  const mini = (glyph, label, fn, cls = '') => h('button', { class: `mini ${cls}`, title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); fn(e.currentTarget); } }, icon(glyph));
+  /** Satirin ustune gelince cikan kopyalama dugmeleri. x: S.systems ya da S.vpns'ten bir kayit. */
+  const copyTools = (kind, x, user = true) => h('div', { class: 'hov' },
+    user && x.user && mini('', `${x.name} kullanıcısını kopyala: ${x.user}`, b => copyUser(x, b), 'user'),
+    x.hasPassword && mini('', `${passwordName(kind, x.name)}ni kopyala`, b => copyPassword(kind, x.name, b)));
+
   const guiPill = name => h('button', { class: 'pill', title: `${name} sistemine SAP GUI ile gir`, 'aria-label': `${name} SAP GUI`, onclick: e => { e.stopPropagation(); openGui(name); } }, 'GUI');
 
   function menu(x, y, items) {
@@ -267,28 +294,36 @@
     const top = main.firstChild && main.firstChild.scrollTop;
     const rows = flat();
     if (searchBox.value.trim() && !selected && rows.length) selected = rows[0].path;
-    const names = new Set(S.systems.map(s => s.name));
     const box = h('div', { class: 'columns' }, GROUPS.map(([g, title, glyph]) => {
       const list = visible(g);
       return h('section', {}, h('h2', {}, icon(glyph), title), list.length ? h('div', { class: 'card' }, list.map(f => {
-        const known = names.has(f.system.toLowerCase());
+        const sys = S.systems.find(s => s.name === f.system.toLowerCase());
         const options = () => [
           [APP && !APP.code ? 'Aç' : 'VS Code\'da aç', () => openFolder(f)],
-          ...(f.system && known ? [['SAP GUI aç', () => openGui(f.system.toLowerCase())]] : []),
+          ...(sys ? [['SAP GUI aç', () => openGui(sys.name)], ...copyItems(sys)] : []),
           [MAC ? 'Finder\'da göster' : 'Dosya Gezgini\'nde göster', () => attempt(() => call('explorer', { path: f.path }))],
           ...(f.system ? [['SAP sistemini değiştir', () => changeSystem(f)]] : [])];
         return h('div', { class: `row${f.path === selected ? ' sel' : ''}`, oncontextmenu: e => { e.preventDefault(); menu(e.clientX, e.clientY, options()); } },
           h('button', { class: 'main', title: f.path, 'aria-label': f.label, onclick: () => openFolder(f) },
             h('div', { class: 'title' }, f.parent || f.name, f.parent && h('span', {}, ` / ${f.name}`)),
-            f.system && h('div', { class: `sub${known ? '' : ' bad'}` }, known ? f.system : `${f.system} listede yok`)),
-          h('button', { class: 'mini more', 'aria-label': `${f.label} seçenekleri`, onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, options()); } }, icon('')),
-          f.system && known && guiPill(f.system.toLowerCase()));
+            f.system && h('div', { class: `sub${sys ? '' : ' bad'}` }, sys ? f.system : `${f.system} listede yok`)),
+          sys && copyTools('sap', sys, false),
+          h('button', { class: 'mini hov more', title: 'Diğer seçenekler', 'aria-label': `${f.label} seçenekleri`, onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, options()); } }, icon('')),
+          sys && guiPill(sys.name));
       })) : null);
     }), rows.length ? null : h('p', { class: 'empty' }, 'Bu aramaya uyan klasör yok.'));
     main.replaceChildren(box);
     if (top) box.scrollTop = top;
     const sel = box.querySelector('.sel');
     if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Klasorun menusundeki kopyalama satirlari: SAP kullanicisi ve sifresi, ardindan sistemin VPN'leri. */
+  function copyItems(s) {
+    const vpns = S.vpns.filter(v => v.systems.includes(s.name) && v.hasPassword);
+    return [['SAP kullanıcısını kopyala', () => copyUser(s)],
+      ...(s.hasPassword ? [['SAP şifresini kopyala', () => copyPassword('sap', s.name)]] : []),
+      ...vpns.map(v => [vpns.length > 1 ? `${v.name} VPN şifresini kopyala` : 'VPN şifresini kopyala', () => copyPassword('vpn', v.name)])];
   }
 
   async function openFolder(f) {
@@ -327,6 +362,7 @@
       if (now) this.edit(now); else if (!this.form || this.old) this.first();
     }
     async leave() {
+      if (this.saving) await this.saving;
       if (!this.dirty()) return true;
       const a = await ask('Değişiklikler kaydedilsin mi?', `${this.old || this.form.name || 'Yeni kayıt'} üzerinde kaydedilmemiş değişiklik var.`,
         [['Kaydet', 'primary', 'save'], ['Kaydetme', '', 'drop'], ['Vazgeç', 'quiet', null]]);
@@ -341,11 +377,12 @@
       const top = list ? list.scrollTop : 0;
       this.bar = h('div', { class: 'savebar' });
       main.replaceChildren(h('div', { class: 'split' },
-        h('div', { class: 'card' }, h('div', { class: 'list' }, this.drawList(searchBox.value)), h('div', { class: 'side-foot' }, h('button', { class: 'btn', onclick: () => this.add() }, this.addLabel))),
+        h('div', { class: 'card' }, h('div', { class: 'list' }, this.drawList(searchBox.value)), this.notice(), h('div', { class: 'side-foot' }, h('button', { class: 'btn', onclick: () => this.add() }, this.addLabel))),
         h('div', { class: 'card' }, h('div', { class: 'detail' }, this.drawDetail()), this.bar)));
       main.querySelector('.split .list').scrollTop = top;
       this.drawBar();
     }
+    notice() { return null; }
     reach() {
       // Yazarken odagi bozmamak icin yalnizca noktalar ve bilgi satiri degisir.
       for (const d of main.querySelectorAll('.dot')) this.paintDot(d, d.dataset.systems ? d.dataset.systems.split(' ') : []);
@@ -357,13 +394,13 @@
 
     changed(key) { if (this.error && (!key || this.error.field === key || !this.error.field)) this.error = null; this.drawBar(); }
     drawBar() {
-      const d = this.dirty();
-      this.bar.hidden = !d;
+      this.bar.hidden = !this.dirty();
+      if (this.bar.previousSibling) this.bar.previousSibling.inert = !!this.saving;
       for (const i of main.querySelectorAll('input.bad')) i.classList.remove('bad');
       if (this.error && this.error.field && this.input(this.error.field)) this.input(this.error.field).classList.add('bad');
-      this.bar.replaceChildren(h('span', { class: this.error ? 'bad' : '' }, this.error ? this.error.text : 'Kaydedilmemiş değişiklik var'),
-        h('button', { class: 'btn quiet', onclick: () => { if (this.old) this.edit(this.saved().find(x => x.name === this.old)); else this.first(); this.draw(); } }, 'Vazgeç'),
-        h('button', { class: 'btn primary', onclick: () => this.save() }, 'Kaydet'));
+      this.bar.replaceChildren(h('span', { class: this.error && !this.saving ? 'bad' : '' }, this.saving ? 'Kaydediliyor' : this.error ? this.error.text : 'Kaydedilmemiş değişiklik var'),
+        h('button', { class: 'btn quiet', disabled: !!this.saving, onclick: () => { if (this.old) this.edit(this.saved().find(x => x.name === this.old)); else this.first(); this.draw(); } }, 'Vazgeç'),
+        h('button', { class: 'btn primary', disabled: !!this.saving, onclick: () => this.save() }, 'Kaydet'));
     }
 
     // alanlar
@@ -371,16 +408,14 @@
       const id = `f-${key}`;
       const inp = h('input', { type: 'text', id, 'data-key': key, value: this.form[key], spellcheck: 'false', autocomplete: 'off', maxlength: opt.max, placeholder: opt.hint, oninput: e => { this.form[key] = e.target.value; this.changed(key); } });
       return h('div', { class: `f ${cls || ''}` }, h('label', { for: id }, label), opt.copy
-        ? h('div', { class: 'with' }, inp, h('div', { class: 'tools' }, this.tool('', `${label} kopyala`, () => this.copy({ text: this.form[key] }, label))))
+        ? h('div', { class: 'with' }, inp, h('div', { class: 'tools' }, mini('', `${label} kopyala`, b => copy({ text: this.form[key] }, `${label} kopyalandı`, b))))
         : inp);
     }
-    tool(glyph, label, fn) { return h('button', { class: 'mini', title: label, 'aria-label': label, onclick: fn }, icon(glyph)); }
-    async copy(args, label) { if (await attempt(() => call('copy', args))) toast(`${label} kopyalandı`); }
     password() {
       const saved = this.old && this.item.hasPassword;
       const inp = h('input', { type: 'password', id: 'f-password', 'data-key': 'password', value: this.form.password, autocomplete: 'off', spellcheck: 'false', placeholder: saved ? 'Kayıtlı, değiştirmek için yaz' : '',
         oninput: e => { this.form.password = e.target.value; this.changed('password'); } });
-      const eye = this.tool('', 'Şifreyi göster', async () => {
+      const eye = mini('', 'Şifreyi göster', async () => {
         const show = inp.type === 'password';
         if (show && !this.form.password && saved) {
           const p = await attempt(() => call('reveal', { kind: this.kind, name: this.old }));
@@ -395,7 +430,7 @@
         eye.replaceChildren(icon(show ? '' : ''));
       });
       return h('div', { class: 'f' }, h('label', { for: 'f-password' }, 'Şifre'), h('div', { class: 'with two' }, inp, h('div', { class: 'tools' },
-        this.tool('', 'Şifreyi kopyala', () => (this.form.password ? this.copy({ text: this.form.password }, 'Şifre') : saved ? this.copy({ secret: true, kind: this.kind, name: this.old }, 'Şifre') : toast('Kayıtlı şifre yok'))), eye)));
+        mini('', 'Şifreyi kopyala', b => (this.form.password ? copy({ secret: true, text: this.form.password }, 'Yazdığın şifre kopyalandı, henüz kaydedilmedi', b) : saved ? copyPassword(this.kind, this.old, b) : toast('Kayıtlı şifre yok'))), eye)));
     }
     toggle(key, label, hint) {
       const b = h('button', { class: 'switch', role: 'switch', 'aria-checked': String(this.form[key]), 'aria-label': label, onclick: () => { this.form[key] = !this.form[key]; b.setAttribute('aria-checked', String(this.form[key])); this.changed(); } },
@@ -414,7 +449,20 @@
       return h('div', { class: 'f full' }, h('div', { class: 'label' }, label), box);
     }
 
-    async save(extra) {
+    /** Sifreleme bir saniyeyi bulabilir: ikinci basis yeni bir kayit baslatmaz, o sirada yazilan kaybolmasin diye form da bekler. */
+    save() {
+      if (!this.saving) {
+        this.saving = this.store().finally(() => {
+          this.saving = null;
+          this.drawBar();
+          const i = this.error && this.error.field && this.input(this.error.field);
+          if (i) i.focus();
+        });
+        this.drawBar();
+      }
+      return this.saving;
+    }
+    async store(extra) {
       const form = Object.fromEntries(Object.entries(this.form).map(([k, v]) => [k, typeof v === 'string' && k !== 'password' ? v.trim() : v]));
       const req = { old: this.old, name: form.name, version: this.old && this.item.version, form, ...extra };
       if (!extra) { const more = await this.confirm(form); if (!more) return false; Object.assign(req, more); }
@@ -422,11 +470,11 @@
       if (!r) return false;
       if (r.conflict) {
         const a = await ask('Bu kayıt sen düzenlerken değişmiş', `${this.old} dosyada başka bir yerden değiştirilmiş.`, [['Benimkini yaz', 'primary', 'mine'], ['Dosyadakini göster', '', 'file'], ['Vazgeç', 'quiet', null]]);
-        if (a === 'mine') return this.save({ ...req, force: true });
+        if (a === 'mine') return this.store({ ...req, force: true });
         if (a === 'file') { this.clean = JSON.stringify(this.form); await refresh(); this.sync(); this.draw(); }
         return false;
       }
-      if (!r.ok) { this.error = { field: r.field, text: r.error }; this.drawBar(); const i = r.field && this.input(r.field); if (i) i.focus(); return false; }
+      if (!r.ok) { this.error = { field: r.field, text: r.error }; return false; }
       await this.reloadTo(r.name);
       toast(r.also && r.also.length ? `${r.name} kaydedildi, şifre ${r.also.join(', ')} kaydında da değişti` : `${r.name} kaydedildi`);
       return true;
@@ -449,6 +497,17 @@
   class SapPage extends Page {
     kind = 'sap'; saveCmd = 'saveSystem'; removeCmd = 'deleteSystem'; addLabel = 'Yeni sistem ekle';
     saved() { return S.systems; }
+    /** Eski surumden kalan dosya: kullanici istemeden cevrilmez, cunku ayni dosyayi okuyan eski bir MCP sunucusu olabilir. */
+    notice() {
+      return S.clear && h('div', { class: 'notice' }, 'Şifreler dosyada düz metin duruyor.', h('button', { class: 'btn', onclick: async e => {
+        const b = e.currentTarget;
+        if (!await this.leave()) return;
+        if (!await ask('SAP şifreleri şifrelensin mi?', 'Şu an dosyayı açan herkes şifreleri okuyabilir. Şifrelenince yalnızca bu bilgisayardaki hesabın açabilir, yeni bilgisayara geçersen yeniden girmen gerekir, o yüzden bir şifre yöneticisinde de sakla. Claude\'u SAP\'a bağlıyorsan önce abap-mcp-unified\'ı bütün projelerde güncelle, eski sürümüyle Claude SAP\'a bağlanamaz. Eski sürümle açık kalan Projeler ve VS Code pencereleri de yenilenene kadar şifreleri silinmiş gibi görür.', [['Şifrele', 'primary', true], ['Vazgeç', 'quiet', false]])) return;
+        b.disabled = true;
+        if (await attempt(() => call('seal'))) { await this.reloadTo(this.old); toast('SAP şifreleri artık şifreli'); }
+        b.disabled = false;
+      } }, 'Şifrele'));
+    }
     toForm(s) {
       return s ? { name: s.name, url: s.url, client: s.client, user: s.user, password: '', language: s.language, description: s.description, gui: s.gui, readOnly: s.readOnly, insecureTls: s.insecureTls }
         : { name: '', url: 'https://', client: '100', user: '', password: '', language: 'TR', description: '', gui: '', readOnly: false, insecureTls: true };
@@ -456,11 +515,11 @@
     drawList(q) {
       const l = S.systems.filter(s => match(q, s.name, s.user, s.host, s.description, s.gui || s.auto));
       return l.length ? l.map(s => h('div', { class: `row${s.name === this.old ? ' sel' : ''}` }, this.dot([s.name]),
-        h('button', { class: 'main', 'aria-label': s.name, onclick: () => { if (s.name !== this.old) this.open(s); } },
-          h('div', { class: 'title' }, s.name, s.readOnly && h('span', {}, '  salt okunur')), h('div', { class: 'sub' }, `${s.user}  ·  ${s.host}`)), guiPill(s.name))) : h('p', { class: 'empty' }, 'Uyan sistem yok.');
+        h('button', { class: 'main', title: s.name, 'aria-label': s.name, onclick: () => { if (s.name !== this.old) this.open(s); } },
+          h('div', { class: 'title' }, s.name, s.readOnly && h('span', {}, '  salt okunur')), h('div', { class: 'sub' }, `${s.user}  ·  ${s.host}`)), copyTools('sap', s), guiPill(s.name))) : h('p', { class: 'empty' }, 'Uyan sistem yok.');
     }
     drawInfo() {
-      if (!this.old) return h('p', { class: 'info' }, `Kaydedince hem SAP GUI düğmesi hem Claude bu bilgiyi kullanır.${MAC ? ' Şifre dosyada şifreli durur.' : ''}`);
+      if (!this.old) return h('p', { class: 'info' }, `Kaydedince hem SAP GUI düğmesi hem Claude bu bilgiyi kullanır.${S.sealed ? ' Şifre dosyada şifreli durur, Claude\'un okuyabilmesi için abap-mcp-unified güncel olmalı.' : ''}`);
       const s = this.item, v = vpnFor(s.name).map(x => x.name);
       const parts = [reach[s.name] ? h('b', {}, 'Ulaşılıyor') : h('b', { class: 'off' }, 'Şu an ulaşılamıyor')];
       if (v.length) parts.push(`VPN: ${v.join(', ')}`);
@@ -492,8 +551,10 @@
       if (!this.old) return out;
       if (s.readOnly && !form.readOnly && !await ask(`${s.name} yazmaya açılsın mı?`, 'Salt okunur kapanınca Claude bu sistemde nesne değiştirip silebilir.', [['Yazmaya aç', 'danger', true], ['Vazgeç', 'quiet', false]])) return null;
       if (form.name !== s.name && s.folders.length && !await ask(`${s.name} adı ${form.name} olsun mu?`, `Bağlı klasörlerin ayarı da yeni ada çevrilecek: ${s.folders.join(', ')}.`, [['Adı değiştir', 'primary', true], ['Vazgeç', 'quiet', false]])) return null;
-      if (form.password && s.same.length) {
-        const a = await ask('Şifre diğer kayıtta da değişsin mi?', `${s.user} aynı sunucuda ${s.same.join(', ')} kaydında da aynı şifreyle duruyor.`, [['Hepsinde değiştir', 'primary', 'all'], ['Sadece bunda', '', 'one'], ['Vazgeç', 'quiet', null]]);
+      const same = form.password ? await attempt(() => call('twins', { name: s.name })) : [];
+      if (!same) return null;
+      if (same.length) {
+        const a = await ask('Şifre diğer kayıtta da değişsin mi?', `${s.user} aynı sunucuda ${same.join(', ')} kaydında da aynı şifreyle duruyor.`, [['Hepsinde değiştir', 'primary', 'all'], ['Sadece bunda', '', 'one'], ['Vazgeç', 'quiet', null]]);
         if (!a) return null;
         out.syncPassword = a === 'all';
       }
@@ -515,7 +576,7 @@
     }
     drawList(q) {
       const rows = (l, fresh) => l.map(v => h('div', { class: `row${(fresh ? !this.old && this.item && this.item.name === v.name : v.name === this.old) ? ' sel' : ''}` }, this.dot(v.systems),
-        h('button', { class: 'main', 'aria-label': v.name, onclick: () => { if (this.item !== v) this.open(v, fresh); } }, h('div', { class: 'title' }, v.name), h('div', { class: 'sub' }, [typeLabel(v.type), v.user || v.site].filter(Boolean).join('  ·  ')))));
+        h('button', { class: 'main', title: v.name, 'aria-label': v.name, onclick: () => { if (this.item !== v) this.open(v, fresh); } }, h('div', { class: 'title' }, v.name), h('div', { class: 'sub' }, [typeLabel(v.type), v.user || v.site].filter(Boolean).join('  ·  '))), !fresh && copyTools('vpn', v)));
       const f = l => l.filter(v => match(q, v.name, v.tunnel, v.user, v.site, typeLabel(v.type), v.systems.join(' ')));
       const a = f(S.vpns), b = f(S.detected);
       if (!a.length && !b.length) return h('p', { class: 'empty' }, 'Uyan VPN yok.');

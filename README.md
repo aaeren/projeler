@@ -40,18 +40,13 @@ Sonraki açılışlarda Finder'da `Projeler.command` dosyasına çift tıklayın
 | SAP girişi | Panel önce sistemden tek seferlik giriş bileti alır (ADT servisi açık olmalı), SAP GUI şifre sormadan açılır ve şifreyi görmez. Sistem şifreyi kabul etmezse SAP GUI hiç açılmaz. Bilet alınamazsa şifre SAP GUI'ye komut satırından verilir. O durumda içinde `&`, `%`, `+`, `=`, `/`, boşluk, tırnak ya da Türkçe harf varsa verilmez, panelden kopyalayıp yapıştırırsınız. |
 | VPN | FortiClient ve Check Point'e otomatik girer ([aşağıda](#macte-vpn)). GlobalProtect'te düğme yalnızca programı açar. |
 | VPN kodu | iPhone'a gelen SMS kendiliğinden okunur ([aşağıda](#iphonea-gelen-kod)). |
-| Şifreler | SAP ve VPN şifreleri dosyada AES-256-GCM ile şifreli durur ([aşağıda](#macte-şifreler)). |
+| Şifreler | Dosyada AES-256-GCM ile şifreli durur, anahtarı Anahtar Zinciri'ndedir ([aşağıda](#macte-şifreler)). |
 | Durum ve günlük | `~/Library/Application Support/Projeler` |
 | Yok | Telefon bağlantısı, tek dosyalık uygulama, VS Code eklentisi (Mac'te denenmedi). |
 
 ### Mac'te şifreler
 
-SAP şifreleri `systems.json`, VPN şifreleri `vpn.json` içinde, `passwordEnc` alanında şifreli durur. Anahtarı Anahtar Zinciri'ndeki **Projeler VPN** kaydıdır. Aynı Mac hesabında çalışan programlar bu kaydı okuyabilir.
-
-- Dosyada düz metin duran SAP şifresi (elle yazılmış ya da başka bilgisayardan kopyalanmış) panel açılınca şifrelenir. Panelin `backup` klasörüne aldığı yedekler de çevrilir. Kendi aldığınız kopyalara dokunulmaz.
-- `env:DEGISKEN_ADI` yazıldıysa olduğu gibi kalır, çünkü şifrenin kendisi değildir.
-- Dosya başka bir Mac'e taşınırsa ya da anahtar silinirse şifreler açılmaz, yeniden girilir. Açılamayan şifreyle SAP'a giriş denenmez.
-- `systems.json` dosyasını MCP sunucusu da okuyorsa `passwordEnc` alanını tanıyan sürümü gerekir. Eski sürüm şifreyi yok sayar ve varsayılan sistem için açılmaz, yanlış şifreyle giriş yapmaz.
+Anahtar, Anahtar Zinciri'ndeki **Projeler VPN** kaydıdır. Aynı Mac hesabında çalışan programlar bu kaydı okuyabilir. Kayıt silinirse şifreler açılmaz, yeniden girilir. Gerisi Windows'takiyle aynı: [Şifreler](#şifreler).
 
 ### Mac'te VPN
 
@@ -96,20 +91,30 @@ Windows için; Mac'teki farklar yukarıda.
 | Konu | Ne yapar | Nerede |
 |---|---|---|
 | Ağ | Kayıtlı SAP sunucularına ulaşılıyor mu diye bakar, FortiClient girişinden önce VPN sunucusunun sertifikasını okur. Panel 127.0.0.1'de, rastgele portta ve anahtarla çalışır. Telemetri ve otomatik güncelleme yoktur. | `cekirdek.js`, `forti.ps1`, `exe/uygulama.js` |
-| SAP şifreleri | `~/.sap-mcp/systems.json` içinde **düz metin** durur, çünkü aynı dosyayı MCP sunucusu da okur. Şifreyi dosyaya yazmamak için `env:DEGISKEN_ADI` girilebilir. SAP GUI'ye komut satırından verilir. | `cekirdek.js` |
-| VPN şifreleri | Windows DPAPI ile şifreli, yalnızca aynı Windows hesabı açabilir. | `cekirdek.js` |
+| Şifreler | SAP ve VPN şifreleri dosyada Windows DPAPI ile şifreli durur, yalnızca aynı Windows hesabı açabilir ([aşağıda](#şifreler)). SAP şifresi SAP GUI'ye komut satırından verilir. | `cekirdek.js` |
+| Pano | Kopyala düğmesine basılınca kullanıcı adını ya da şifreyi panoya yazar. Panoyu okumaz. | `cekirdek.js` |
 | SMS kodu | Windows bildirim veritabanından, yalnızca Telefon Bağlantısı'nın mesaj bildirimlerini okur. Bağlanma sırasında. | `forti.ps1` |
 | E-posta kodu | Klasik Outlook'un gelen kutusundaki yeni mailleri okur. Bağlanma sırasında. | `forti.ps1` |
 | Çalıştırdıkları | SAP GUI, FortiClient, Check Point, Outlook, Edge ya da Chrome, VS Code ve PowerShell (`-ExecutionPolicy Bypass`, yalnızca bu depodaki betikler). | `cekirdek.js`, `vpn-ortak.js` |
+
+## Şifreler
+
+SAP şifreleri `~/.sap-mcp/systems.json`, VPN şifreleri `~/.sap-mcp/vpn/vpn.json` dosyasında, `passwordEnc` alanında şifreli durur. Dosyayı ele geçiren biri bunları açamaz. Sizin hesabınızda çalışan programlar ise açabilir.
+
+- **Kopyalama.** Listede satırın üstüne gelince iki simge çıkar: biri kullanıcıyı, öbürü şifreyi panoya kopyalar. Klasör satırlarının menüsünde VPN şifresi de vardır. Şifre Windows'un pano geçmişine (Win+V) ve başka cihazlarla eşitlenen panoya girmez, ama siz başka bir şey kopyalayana kadar panoda kalır.
+- **Eski sürümden geçiş.** 1.5.0 ve öncesi SAP şifrelerini düz metin yazıyordu. Böyle bir dosya kendiliğinden çevrilmez: SAP sistemleri sekmesindeki **Şifrele** düğmesi dosyayı ve panelin `backup` klasörüne aldığı yedekleri çevirir, dosyaya `"sifreli": true` yazar. Kendi aldığınız kopyalara dokunulmaz.
+- **Claude.** `systems.json` dosyasını MCP sunucusu (abap-mcp-unified) da okuyorsa `passwordEnc` alanını tanıyan sürümü gerekir, şifrelemeden önce bütün projelerde güncelleyin. Eski sürümüyle Claude SAP'a bağlanamaz (yanlış şifreyle giriş denenmez).
+- `"sifreli": true` yazan dosyaya sonradan elle düz metin şifre eklenirse panel açılınca o da şifrelenir. `env:DEGISKEN_ADI` olduğu gibi kalır, çünkü şifrenin kendisi değildir. `saprouter` adresinin içindeki şifre de aynı şekilde `saprouterEnc` alanına geçer.
+- Başka bilgisayarda, Windows yeniden kurulunca ya da Windows şifrenizi bir yönetici sıfırlarsa kayıtlı şifreler açılmaz, yeniden girilir. Bu yüzden şifreleri bir şifre yöneticisinde de tutun. Açılamayan şifreyle SAP'a giriş denenmez.
 
 ## VS Code paneli
 
 VS Code içinde klasör, SAP GUI ve VPN paneli. `Ctrl+Alt+P` ile ya da sol alttaki **Projeler** düğmesiyle açılır; klasörsüz açılan pencerede ve `projects` klasörünün kendi penceresinde kendiliğinden gelir. Masaüstündeki **Projeler** simgesi bu pencereyi açar.
 
-- Sol ikon çubuğundaki **Projeler** simgesi aynı klasörleri yan listede gösterir: tıklayınca açılır, yanındaki düğme SAP GUI'yi açar, sağ tıkta diğer seçenekler var.
+- Sol ikon çubuğundaki **Projeler** simgesi aynı klasörleri yan listede gösterir: tıklayınca açılır, yanındaki düğmeler SAP şifresini kopyalar ve SAP GUI'yi açar, sağ tıkta diğer seçenekler var.
 - Klasörler diskten okunur: `projects/musteri`, `urun`, `kisisel` ve kökteki diğerleri.
 - SAP sistemleri `~/.sap-mcp/systems.json` dosyasındadır, MCP sunucusu da aynı dosyayı okur. `gui` alanı (isteğe bağlı) SAP Logon kaydının adıdır; boşsa adrese göre bulunur.
-- VPN profilleri `~/.sap-mcp/vpn/vpn.json` dosyasındadır. `passwordEnc` alanını yalnızca aynı Windows hesabı açabilir. PowerShell'de okumak için: `ConvertTo-SecureString $profil.passwordEnc`.
+- VPN profilleri `~/.sap-mcp/vpn/vpn.json` dosyasındadır. `passwordEnc` alanını PowerShell'de okumak için: `ConvertTo-SecureString $profil.passwordEnc`.
 - Her kayıttan önce `~/.sap-mcp/backup` içine yedek alınır, son 10 yedek tutulur.
 - FortiClient ve Check Point profillerinde **Bağlan** düğmesi girişi kendisi yapar (aşağıda). GlobalProtect'te düğme yalnızca programı açar.
 
@@ -171,7 +176,7 @@ Mac'te: `node deneme/forti-dene-mac.js`. Aynı adresle bir de **Işık VPN ğş*
 `dist\Projeler.exe` aynı paneli VS Code olmadan açar. Tek dosyadır, içinde Node gömülüdür: başka bir şey kurmak gerekmez.
 
 - Kayıtlar panelle aynı yerde: SAP sistemleri `~/.sap-mcp/systems.json`, VPN profilleri `~/.sap-mcp/vpn/vpn.json`, durum ve günlük `%LOCALAPPDATA%\Projeler`. Aynı bilgisayarda VS Code paneli, exe ve Claude (MCP) aynı bilgiyi görür.
-- Çift tıklayınca bir an siyah pencere görünüp kapanır, panel Edge'in uygulama penceresinde açılır (Edge yoksa Chrome, o da yoksa varsayılan tarayıcı). Pencere kapanınca exe de kapanır. İkinci kez tıklamak yeni pencere açar, ikinci bir kopya başlatmaz.
+- Çift tıklayınca bir an siyah pencere görünüp kapanır, panel Edge'in uygulama penceresinde açılır (Edge yoksa Chrome, o da yoksa varsayılan tarayıcı). Pencerenin tarayıcı profili ayrıdır, eşitleme ve eklentiler kapalıdır. Pencere kapanınca exe de kapanır. İkinci kez tıklamak yeni pencere açar, ikinci bir kopya başlatmaz. Başka bir sürüm çalışıyorsa kapanır, yerine yeni açılan geçer (VPN'e bağlanıyorsa kapanmaz).
 - VPN ilerlemesi, kod ve onay soruları panelin içinde çıkar. Kurallar VS Code'dakiyle aynı (aynı sürücüler çalışır).
 - Klasörler sekmesi `~/projects` altındaki `musteri`, `urun`, `kisisel` yapısını gösterir. Bu klasör yoksa Klasörler sekmesi hiç görünmez, exe SAP sistemleri sekmesiyle açılır. Başka yer için `SAP_PANEL_KOK` ortam değişkeni. Klasör VS Code kuruluysa onda, değilse Dosya Gezgini'nde açılır.
 - Telefon bağlantısı exe'de yok (Claude'a bağlı, yalnızca VS Code panelinde).
@@ -182,7 +187,8 @@ Derlemek: bir kez `cd exe && npm install`, sonra kök klasörde `node exe/derle.
 
 Denemek (gerçek ayarlara ve VPN'e dokunmaz):
 
-- `node exe/dene.js`: görünmez Edge'de panel, kayıt, sahte VPN ile kod / kilit / yeniden deneme akışı, tek kopya ve pencere kapanınca kapanma.
+- `node exe/dene.js`: görünmez Edge'de panel, kayıt, kopyalama, şifreleme, sahte VPN ile kod / kilit / yeniden deneme akışı, tek kopya ve pencere kapanınca kapanma.
+- `node deneme/pano-dene.js`: şifre kopyalamayı gerçek Windows panosuyla, ama ayrı bir oturum alanında dener. Kendi panonuz değişmez.
 - `node exe/dene-sea.js`: exe'nin açılış akışı (`node:sea` taklidiyle dosyaların açılması ve oradan çalışması).
 - `node exe/baslat.js`: exe'nin aynısı, kaynak klasörden.
 

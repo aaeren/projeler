@@ -37,7 +37,8 @@ class Driver {
     this.label = label;
     const env = { ...process.env };
     // FortiClient da bir Electron programi: VS Code'un degiskenleri kalirsa pencere yerine node gibi acilir.
-    for (const k of Object.keys(env)) if (/^(VSCODE_|ELECTRON_|NODE_OPTIONS)/i.test(k)) delete env[k];
+    // PSModulePath: PowerShell 7'den kalan yol, Windows PowerShell'e yanlis moduller yukletir.
+    for (const k of Object.keys(env)) if (/^(VSCODE_|ELECTRON_|NODE_OPTIONS|PSModulePath)/i.test(k)) delete env[k];
     const file = path.join(__dirname, script);
     this.p = script.endsWith('.jxa') ? spawn('/usr/bin/osascript', ['-l', 'JavaScript', file], { env })
       : spawn(path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true, env });
@@ -102,6 +103,7 @@ function lock(name) {
   }
   throw new Stop('busy', 'Başka bir bağlantı sürüyor');
 }
+const connecting = pid => read(RUN).pid === pid;
 const unlock = () => { if (read(RUN).pid === process.pid) fs.rmSync(RUN, { force: true }); fs.rmSync(CODE, { force: true }); };
 
 /** SMS ya da maildeki kod. Once "Token code: 123456" gibi adi yazan sayi, yoksa metindeki tek 4-8 haneli sayi. Emin degilse ''. */
@@ -174,4 +176,4 @@ async function learnSender(d, v, base, key, code) {
 
 const lockedText = last => `Bu şifreyle son deneme başarısız oldu (${new Date(last.at).toLocaleString('tr-TR')}): ${last.message}. Hesap kilitlenmesin diye kendiliğinden yeniden denenmiyor.`;
 
-module.exports = { DIR, RUN, CODE, sleep, read, write, update, list, Stop, Driver, attemptKey, secretId, profile, lock, unlock, smsCode, pickCode, messages, outlookState, outlook, fileTime, goodCode, giveCode, reach, learnSender, lockedText };
+module.exports = { DIR, RUN, CODE, sleep, read, write, update, list, Stop, Driver, attemptKey, secretId, profile, lock, unlock, connecting, smsCode, pickCode, messages, outlookState, outlook, fileTime, goodCode, giveCode, reach, learnSender, lockedText };

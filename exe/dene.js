@@ -46,6 +46,15 @@ const fakeVpn = {
   async disconnect() { return { ok: true, name: 'deneme' }; },
 };
 
+const quit = srv => fetch(`http://127.0.0.1:${srv.port}/kapan?t=${srv.token}`, { method: 'POST' }).then(r => r.status);
+
+// Sahte pano: denemeyi calistiranin panosu degismesin (gercegi deneme/pano-dene.js dener).
+const copied = [];
+const start = () => app.start({ vpn: fakeVpn, window: false, copy: async a => {
+  copied.push(a);
+  if (a.name === 'qa') throw new Error('Pano dolu');
+} });
+
 // ---------------------------------------------------------------- gorunmez Edge (DevTools protokolu)
 let edges = 0;
 async function edge() {
@@ -73,7 +82,10 @@ async function page(b, url) {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception ? r.exceptionDetails.exception.description : r.exceptionDetails.text);
     return r.result.value;
   };
-  const until = async (expr, what, ms = 8000) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(100)) if (await ev(expr)) return; throw new Error(`gelmedi: ${what}`); };
+  const until = async (expr, what, ms = 20000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(100)) if (await ev(expr)) return;
+    throw new Error(`gelmedi: ${what}. Ekranda: ${await ev('[...document.querySelectorAll("dialog[open], #toast, .notice")].map(x => x.textContent).join(" | ")')}`);
+  };
   const shot = async name => { if (!shots) return; const { data } = await b.send('Page.captureScreenshot', { format: 'png' }, sessionId); fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64')); };
   return { ev, until, shot };
 }
@@ -83,7 +95,7 @@ const openDialog = 'document.querySelector("dialog[open]")';
 
 async function arayuz() {
   w('cfg/vpn/vpn.json', { deneme: { type: 'forticlient', tunnel: 'Deneme', site: '10.255.0.9:443', user: 'u1', passwordEnc: await c.protect('gizli'), sap_systems: ['dev'] } });
-  const srv = await app.start({ vpn: fakeVpn, window: false });
+  const srv = await start();
   const b = await edge();
   try {
     const p = await page(b, srv.url);
@@ -101,8 +113,47 @@ async function arayuz() {
     await p.until('document.querySelector("#toast.on") && /kaydedildi/.test(document.querySelector("#toast").textContent)', 'kaydedildi');
     assert.strictEqual(c.readJson(process.env.SAP_SYSTEMS_FILE).systems.dev.description, 'exe ile');
     assert.strictEqual(await c.reveal('sap', 'dev'), 'p1', 'sifre korunmali');
-    assert.strictEqual(/"p1"/.test(fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8')), !MAC, 'Mac\'te dosyada sifreli');
+    const clear = () => /"p1"/.test(fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8'));
+    assert.deepStrictEqual([clear(), await p.ev('!!document.querySelector(".notice")')], [true, true], 'eski dosya istenmeden cevrilmez, uyari cikar');
     await p.shot('2-sap');
+
+    // Satirdan kopyalama: acik kaydi degistirmez, sonucu soyler, hatayi gosterir. Kullaniciyi sayfa kendisi kopyalar, sifrede panoyu
+    // hemen bosaltip gerisini sunucuya birakir. Tarayicinin panosu da sahte.
+    await p.ev('window.yazilan = []; window.istek = []; navigator.clipboard.writeText = async t => { yazilan.push(t); }; const f = fetch; window.fetch = (u, o) => { istek.push(JSON.parse(o.body).cmd); return f(u, o); }; true');
+    const row = name => `[...document.querySelectorAll(".list .row")].find(x => x.querySelector(".main").getAttribute("aria-label") === "${name}")`;
+    const toast = text => p.until(`document.querySelector("#toast.on") && document.querySelector("#toast").textContent === ${JSON.stringify(text)}`, text);
+    await p.ev(`${row('dev')}.querySelectorAll(".hov .mini")[0].click()`);
+    await toast('dev kullanıcısı kopyalandı');
+    await p.ev(`${row('dev')}.querySelectorAll(".hov .mini")[1].click()`);
+    await toast('dev SAP şifresi kopyalandı');
+    await p.ev(`${row('qa')}.querySelectorAll(".hov .mini")[1].click()`);
+    await p.until(`${openDialog} && /Şifre kopyalanamadı.*Pano dolu/.test(${openDialog}.textContent)`, 'kopyalama hatasi');
+    assert(await p.ev(click('Tamam')));
+    assert.strictEqual(await p.ev('document.querySelector(".split h1").textContent'), 'dev', 'satirdaki dugme kaydi acmamali');
+    assert.deepStrictEqual([copied.splice(0), await p.ev('yazilan.splice(0)')], [[{ secret: true, kind: 'sap', name: 'dev' }, { secret: true, kind: 'sap', name: 'qa' }], ['DEVUSER', '', '']]);
+    await p.ev('navigator.clipboard.writeText = async () => { throw new Error("izin yok"); }; true');
+    await p.ev('document.querySelector("[aria-label=\'Kullanıcı kopyala\']").click()');
+    await toast('Kullanıcı kopyalandı');
+    assert.deepStrictEqual(copied.splice(0), [{ text: 'DEVUSER' }], 'sayfa kopyalayamazsa sunucu kopyalar');
+
+    assert(await p.ev(click('Şifrele')));
+    await p.until(`${openDialog} && /şifrelensin mi/.test(${openDialog}.textContent)`, 'sifreleme sorusu');
+    assert(clear(), 'cevap verilmeden cevrilmemeli');
+    await p.ev(`[...${openDialog}.querySelectorAll("button")].find(x => x.textContent === "Şifrele").click()`);
+    await p.until('!document.querySelector(".notice")', 'uyari kalkar');
+    assert.deepStrictEqual([clear(), await c.reveal('sap', 'dev'), await c.reveal('sap', 'qa')], [false, 'p1', 'p1']);
+
+    // Yazilmis ama kaydedilmemis sifre: satirdaki dugme kayitliyi kopyalar ve bunu soyler. Kaydet'e iki kez basmak bir kez kaydeder.
+    await p.ev('(() => { const i = document.querySelector("[data-key=password]"); i.value = "yeni 2"; i.dispatchEvent(new Event("input")); })()');
+    await p.ev(`${row('dev')}.querySelectorAll(".hov .mini")[1].click()`);
+    await toast('dev için kayıtlı şifre kopyalandı. Yazdığın yeni şifre henüz kaydedilmedi.');
+    await p.ev('document.querySelector("[aria-label=\'Şifreyi kopyala\']").click()');
+    await toast('Yazdığın şifre kopyalandı, henüz kaydedilmedi');
+    assert.deepStrictEqual(copied.splice(0), [{ secret: true, kind: 'sap', name: 'dev' }, { secret: true, text: 'yeni 2' }]);
+    const save = '[...document.querySelectorAll(".savebar button")].find(x => x.textContent === "Kaydet").click()';
+    assert.deepStrictEqual(await p.ev(`istek.length = 0; ${save}; ${save}; [document.querySelector(".savebar").textContent, document.querySelector(".detail").inert]`), ['KaydediliyorVazgeçKaydet', true]);
+    await toast('dev kaydedildi');
+    assert.deepStrictEqual([await p.ev('istek.filter(x => x === "saveSystem").length'), await p.ev('document.querySelector(".detail").inert'), await c.reveal('sap', 'dev'), await c.reveal('sap', 'qa')], [1, false, 'yeni 2', 'p1']);
 
     await p.ev('document.querySelector("[data-tab=vpn]").click()');
     if (MAC) {
@@ -124,6 +175,7 @@ async function arayuz() {
     await p.until(`${openDialog} && ${openDialog}.querySelector("input")`, 'kod sorusu');
     assert(await p.ev('!document.querySelector("#progress").hidden && /deneme VPN/.test(document.querySelector("#progress").textContent)'), 'ilerleme kutusu');
     assert.match(await p.ev(`${openDialog}.textContent`), /Telefona gelen kodu yaz/);
+    assert.strictEqual(await quit(srv), 409, 'VPN\'e baglanirken kapatilamaz');
     assert.strictEqual(await p.ev('document.activeElement.tagName'), 'INPUT', 'odak kod kutusunda');
     await p.shot('3-kod');
     assert(await p.ev(click('Gönder')));
@@ -153,7 +205,7 @@ async function arayuz() {
 // ---------------------------------------------------------------- VS Code'suz ve projects klasorsuz bilgisayar
 async function klasorler() {
   process.env.PROJELER_VSCODE = '';
-  const srv = await app.start({ vpn: fakeVpn, window: false });
+  const srv = await start();
   const b = await edge();
   const kok = process.env.SAP_PANEL_KOK;
   try {
@@ -163,8 +215,11 @@ async function klasorler() {
     await p.ev('document.querySelector(".columns .row .more").click()');
     await p.until('document.querySelector(".menu")', 'menu');
     const items = await p.ev('[...document.querySelectorAll(".menu button")].map(x => x.textContent)');
-    assert.deepStrictEqual(items, ['Aç', 'SAP GUI aç', MAC ? 'Finder\'da göster' : 'Dosya Gezgini\'nde göster', 'SAP sistemini değiştir']);
+    assert.deepStrictEqual(items, ['Aç', 'SAP GUI aç', 'SAP kullanıcısını kopyala', 'SAP şifresini kopyala', 'VPN şifresini kopyala', MAC ? 'Finder\'da göster' : 'Dosya Gezgini\'nde göster', 'SAP sistemini değiştir']);
     await p.shot('6-vscodesuz');
+    assert(await p.ev(click('VPN şifresini kopyala')));
+    await p.until('/deneme VPN şifresi kopyalandı/.test(document.querySelector("#toast").textContent)', 'menuden kopyalama');
+    assert.deepStrictEqual(copied.splice(0), [{ secret: true, kind: 'vpn', name: 'deneme' }]);
 
     process.env.SAP_PANEL_KOK = path.join(T, 'yok');
     p = await page(b, srv.url);
@@ -172,6 +227,12 @@ async function klasorler() {
     assert.strictEqual(await p.ev('document.querySelector("[data-tab=folders]").hidden'), true, 'Klasorler sekmesi gizli');
     assert.strictEqual(await p.ev('document.querySelector("[data-tab=sap]").getAttribute("aria-selected")'), 'true');
     await p.shot('7-klasorsuz');
+
+    // Yeni surum bunun yerine gecerken: sayfalar da kapanir.
+    const open = async () => (await b.send('Target.getTargets')).targetInfos.filter(t => t.url.startsWith('http://127.0.0.1')).length;
+    assert.deepStrictEqual([await open(), await quit(srv)], [2, 200]);
+    for (let i = 0; i < 50 && await open(); i++) await sleep(100);
+    assert.strictEqual(await open(), 0, 'pencereler kapanmali');
     console.log('klasorler: tamam');
   } finally {
     process.env.SAP_PANEL_KOK = kok;
@@ -187,24 +248,48 @@ async function omur() {
   const run = () => new Promise(ok => spawn(process.execPath, [path.join(__dirname, 'baslat.js'), '--pencere-yok'], { env, stdio: 'ignore' }).on('exit', ok));
   await run();                                  // ilk: kendini arkada yeniden baslatir ve cikar
   let lock;
-  for (let i = 0; i < 150 && !(lock && lock.port); i++) { await sleep(100); try { lock = c.readJson(app.LOCK); } catch { /* bekle */ } }
-  if (!(lock && lock.port)) console.error('gunluk:', (() => { try { return fs.readFileSync(path.join(app.DIR, 'uygulama.log'), 'utf8'); } catch (e) { return e.message; } })());
-  assert(lock && lock.port, 'arkadaki kopya acilmadi');
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  /** Kilidi eskisinden baska bir surec alana kadar bekler. */
+  const next = async old => {
+    for (let i = 0; i < 150; i++) { await sleep(100); try { lock = c.readJson(app.LOCK); if (lock.port && lock.pid !== old) return; } catch { /* bekle */ } }
+    throw new Error(`arkadaki kopya acilmadi. Gunluk: ${fs.existsSync(app.LOG) ? fs.readFileSync(app.LOG, 'utf8') : 'yok'}`);
+  };
+  await next();
   await run();                                  // ikinci: calisani gorur, yenisini acmaz
   await sleep(500);
   assert.strictEqual(c.readJson(app.LOCK).pid, lock.pid, 'ikinci kopya acilmamali');
+
+  // Calisan kopya baska bir surum: VPN'e baglaniyorsa kalir, yoksa kapanir ve yerine yenisi gecer. /kapan bilmeyen eskisi zorla kapatilir.
+  const { RUN } = require('../vpn-ortak.js'), first = lock.pid;
+  w('uygulama/uygulama.json', { ...lock, root: 'eski' });
+  fs.mkdirSync(path.dirname(RUN), { recursive: true });
+  fs.writeFileSync(RUN, JSON.stringify({ pid: first }));
+  await run();
+  assert(alive(first), 'VPN\'e baglanan kopya kapatilmamali');
+  fs.rmSync(RUN);
+  await run();
+  await next(first);
+  assert(!alive(first), 'eski surum kapanmali');
+  const second = lock.pid;
+  process.kill(second);
+  const old = spawn(process.execPath, ['-e', `require('http').createServer((q, s) => { if (!q.url.startsWith('/ping?t=x')) s.statusCode = 404; s.end('projeler'); }).listen(0, '127.0.0.1', function () {
+    require('fs').writeFileSync(process.argv[1], JSON.stringify({ pid: process.pid, port: this.address().port, token: 'x' })); })`, app.LOCK], { stdio: 'ignore' });
+  await next(second);
+  assert.strictEqual(lock.pid, old.pid);
+  await run();
+  await next(old.pid);
+  assert(!alive(old.pid), '1.5.0 kapatilmali');
 
   // Pencere gibi olaylara baglan, sonra kopar: uygulama kapanmali.
   await new Promise(ok => {
     const req = http.get({ host: '127.0.0.1', port: lock.port, path: `/olaylar?t=${lock.token}`, headers: { host: `127.0.0.1:${lock.port}` } }, res => { res.once('data', () => { setTimeout(() => { req.destroy(); ok(); }, 300); }); });
   });
-  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
   for (let i = 0; i < 60 && alive(lock.pid); i++) await sleep(100);
   assert(!alive(lock.pid), 'pencere kapaninca kapanmali');
   assert(!fs.existsSync(app.LOCK), 'kilit dosyasi silinmeli');
 
   // Yabanci adres ve anahtarsiz istek reddedilir.
-  const srv = await app.start({ vpn: fakeVpn, window: false });
+  const srv = await start();
   const get = (headers, p) => new Promise(ok => http.get({ host: '127.0.0.1', port: srv.port, path: p, headers }, r => { r.resume(); ok(r.statusCode); }));
   assert.strictEqual(await get({ host: `evil.example:${srv.port}` }, `/?t=${srv.token}`), 403);
   assert.strictEqual(await get({}, '/?t=yanlis'), 403);

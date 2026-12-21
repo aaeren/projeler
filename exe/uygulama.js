@@ -56,11 +56,21 @@ function launch(exe, args, verbatim) {
 // Mac'te son pencere kapaninca tarayici kapanmaz, Dock'ta bos kalir: uygulama kapanirken kendi actiklarini kapatir.
 const windows = new Set();
 
+/** Pencerenin ayri tarayici profili: kullanicinin tarayicisindan bagimsiz, kendi gorev cubugu simgesiyle acilir. Tarayici yazilan sifreyi
+ *  kaydetmeyi onermesin. "pencere" 1.5.0'in profiliydi: Edge onu Windows'taki Microsoft hesabiyla esitliyordu. */
+function profile() {
+  const dir = path.join(DIR, 'pencere2'), prefs = path.join(dir, 'Default', 'Preferences');
+  if (!fs.existsSync(prefs)) {
+    fs.mkdirSync(path.dirname(prefs), { recursive: true });
+    fs.writeFileSync(prefs, JSON.stringify({ credentials_enable_service: false }));
+  }
+  return dir;
+}
+
 function openWindow(url) {
   const b = browser();
-  // Ayri profil: kullanicinin tarayicisindan bagimsiz, kendi gorev cubugu simgesiyle acilir.
   if (b) {
-    const p = launch(b, [`--app=${url}`, `--user-data-dir=${path.join(DIR, 'pencere')}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,860']);
+    const p = launch(b, [`--app=${url}`, `--user-data-dir=${profile()}`, '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions', '--window-size=1280,860']);
     if (MAC) { windows.add(p); p.on('exit', () => windows.delete(p)); }
   } else if (MAC) mac.open(url).catch(e => log('tarayici acilamadi', e.message));
   else launch('explorer.exe', [url]);
@@ -77,17 +87,24 @@ window.PROJELER_UYGULAMA = { code: ${code}, mac: ${MAC} };
   const T = ${JSON.stringify(token)};
   const post = m => window.postMessage(m, location.origin);
   window.acquireVsCodeApi = () => ({
-    postMessage: m => fetch('/api', { method: 'POST', headers: { 'content-type': 'application/json', 'x-projeler': T }, body: JSON.stringify(m) })
-      .then(r => r.json()).then(post, e => post({ id: m.id, error: 'Uygulamaya ulaşılamadı: ' + e.message })),
+    postMessage: async m => {
+      // Duz metni sayfa beklemeden kendisi kopyalar. Sifrede panoyu hemen bosaltir: hazir olmadan yapistirilirsa sifre kutusuna eskisi gitmesin.
+      if (m.cmd === 'copy') {
+        const secret = m.args.secret, ok = await navigator.clipboard.writeText(secret ? '' : m.args.text).then(() => true, () => false);
+        if (ok && !secret) { post({ id: m.id, result: true }); return; }
+      }
+      fetch('/api', { method: 'POST', headers: { 'content-type': 'application/json', 'x-projeler': T }, body: JSON.stringify(m) })
+        .then(r => r.json()).then(post, () => post({ id: m.id, error: "Uygulama kapanmış. Bu pencereyi kapatıp Projeler'i yeniden aç." }));
+    },
     getState: () => undefined, setState: () => {} });
-  new EventSource('/olaylar?t=' + T).onmessage = e => post(JSON.parse(e.data));
+  new EventSource('/olaylar?t=' + T).onmessage = e => { const m = JSON.parse(e.data); if (m.event === 'quit') window.close(); else post(m); };
   if (matchMedia('(prefers-color-scheme: dark)').matches) document.body.classList.add('vscode-dark');
 })();
 </script><script nonce="${nonce}" src="/panel.js"></script></body></html>`;
 }
 
 /**
- * Sunucuyu acar. opt: { vpn (denemede sahtesi), window (false: pencere acma), exitWhenIdle, onStop }
+ * Sunucuyu acar. opt: { vpn, copy (denemede sahteleri), window (false: pencere acma), exitWhenIdle, onStop }
  * Doner: { port, token, url, stop }
  */
 function start(opt = {}) {
@@ -157,8 +174,9 @@ function start(opt = {}) {
     return r;
   }
 
-  const clip = text => (MAC ? mac.copy(String(text)) : c.powershell('$t=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); Set-Clipboard -Value $t',
-    Buffer.from(String(text), 'utf16le').toString('base64')));
+  if (!opt.copy) c.warmCopy();
+  const copy = opt.copy || (a => (a.secret ? c.copySecret(a) : MAC ? mac.copy(String(a.text)) : c.powershell('$t=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); Set-Clipboard -Value $t',
+    Buffer.from(String(a.text), 'utf16le').toString('base64'))));
 
   async function handle(cmd, a) {
     switch (cmd) {
@@ -168,7 +186,7 @@ function start(opt = {}) {
         else if (code) launch(code, [a.path]); else launch('explorer.exe', [a.path]);
         return true;
       case 'explorer': if (MAC) await mac.show(a.path); else launch('explorer.exe', [`/select,"${a.path}"`], true); return true;
-      case 'copy': await clip(a.secret ? await c.reveal(a.kind, a.name) : a.text); return true;
+      case 'copy': await copy(a); return true;
       case 'connect': return connect(a.name);
       case 'disconnect': return disconnect(a.type);
       case 'uiAnswer': { const f = pending.get(a.id); if (f) f(a.value); return true; }
@@ -225,6 +243,11 @@ function start(opt = {}) {
     }
     if (req.method === 'GET' && u.pathname === '/ping') return send(res, 200, 'text/plain', 'projeler');
     if (req.method === 'POST' && u.pathname === '/pencere') { openWindow(`http://127.0.0.1:${port}/?t=${token}`); return send(res, 200, 'text/plain', 'ok'); }
+    if (req.method === 'POST' && u.pathname === '/kapan') {
+      if (busy) return send(res, 409, 'text/plain', '');
+      res.on('finish', () => { push({ event: 'quit' }); setTimeout(stop, 300); });
+      return send(res, 200, 'text/plain', 'ok');
+    }
     if (req.method === 'POST' && u.pathname === '/api') {
       let body = '';
       req.setEncoding('utf8');
@@ -247,7 +270,7 @@ function start(opt = {}) {
     server.listen(0, '127.0.0.1', () => {
       port = server.address().port;
       const url = `http://127.0.0.1:${port}/?t=${token}`;
-      if (opt.lock) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(LOCK, JSON.stringify({ pid: process.pid, port, token })); }
+      if (opt.lock) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(LOCK, JSON.stringify({ pid: process.pid, port, token, root: ROOT })); }
       log('acildi', `port ${port}`);
       if (opt.window !== false) openWindow(url);
       checkIdle();
@@ -264,8 +287,19 @@ async function running() {
   try { process.kill(l.pid, 0); } catch { return null; }
   try {
     const r = await fetch(`http://127.0.0.1:${l.port}/ping?t=${l.token}`, { signal: AbortSignal.timeout(2000) });
-    return r.ok ? l : null;
+    return r.ok && await r.text() === 'projeler' ? l : null;
   } catch { return null; }
+}
+
+/** Calisan kopya baska bir surumse onu kapatir: yoksa yeni indirilen exe'ye cift tiklamak eskisini one getirirdi. VPN'e baglaniyorsa dokunmaz. */
+async function replace(other) {
+  if (other.root === ROOT || require('../vpn-ortak.js').connecting(other.pid)) return false;
+  const status = await fetch(`http://127.0.0.1:${other.port}/kapan?t=${other.token}`, { method: 'POST', signal: AbortSignal.timeout(3000) }).then(r => r.status, () => 0);
+  log('eski surum kapatiliyor', String(other.pid), String(status));
+  if (status === 409) return false;
+  if (status !== 200) try { process.kill(other.pid); } catch { return false; }   // 1.5.0 /kapan bilmez
+  for (let i = 0; i < 50; i++) { try { process.kill(other.pid, 0); } catch { return true; } await new Promise(r => setTimeout(r, 100)); }
+  return false;
 }
 
 /**
@@ -276,7 +310,7 @@ async function running() {
 async function main(flags, relaunch) {
   const noWindow = flags.includes('--pencere-yok');
   const other = await running();
-  if (other) {
+  if (other && !await replace(other)) {
     if (!noWindow) await fetch(`http://127.0.0.1:${other.port}/pencere?t=${other.token}`, { method: 'POST' }).catch(() => {});
     return;
   }
@@ -290,4 +324,4 @@ async function main(flags, relaunch) {
   await start({ window: !noWindow, exitWhenIdle: true, lock: true, onStop: () => process.exit(0) });
 }
 
-module.exports = { start, main, running, DIR, LOCK };
+module.exports = { start, main, running, DIR, LOCK, LOG };

@@ -64,6 +64,7 @@ function changed() {
 
 function show(ctx) {
   if (panel) { panel.reveal(); return; }
+  c.warmCopy();
   const media = vscode.Uri.joinPath(ctx.extensionUri, 'panel');
   panel = vscode.window.createWebviewPanel('projeler', 'Projeler', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
   panel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'simge.png');
@@ -98,7 +99,9 @@ async function handle(cmd, a) {
       await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(a.path));
       return true;
     case 'copy':
-      await vscode.env.clipboard.writeText(a.secret ? await c.reveal(a.kind, a.name) : a.text);
+      // Sifrede pano once bosaltilir: hazir olmadan yapistirilirsa sifre kutusuna eskisi gitmesin.
+      await vscode.env.clipboard.writeText(a.secret ? '' : a.text);
+      if (a.secret) await c.copySecret(a);
       return true;
     case 'connect': return connect(a.name);
     case 'disconnect': return disconnect(a.type);

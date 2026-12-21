@@ -75,7 +75,8 @@ test('durum: klasor, eslesme, ayni hesap, sifre sizmaz', async () => {
   const s = await c.state();
   assert.deepEqual(s.folders.map(f => f.group + ':' + f.label), ['musteri:ornek / app', 'musteri:sirket', 'urun:urun_x', 'ortak:kok']);
   const d = s.systems.find(x => x.name === 'ornek');
-  assert.deepEqual([d.auto, d.same, d.folders, d.vpns], ['DEV (10.0.0.1:3200)', ['ornek-http'], ['ornek / app'], ['ornek']]);
+  assert.deepEqual([d.auto, d.folders, d.vpns], ['DEV (10.0.0.1:3200)', ['ornek / app'], ['ornek']]);
+  assert.deepEqual([await c.handle('twins', { name: 'ornek' }), await c.handle('twins', { name: 'yalin' }), await c.handle('twins', { name: 'yok' })], [['ornek-http'], [], []]);
   assert.equal(s.systems.find(x => x.name === 'yalin').auto, 'Y&Z ı (10.0.0.3:3210)');
   assert.deepEqual(s.detected.map(x => [x.name, x.systems]), [['firma', []], ['yalin-vpn', ['yalin']]]);
   assert.ok(!/"p1"|"p2"/.test(JSON.stringify(s)));
@@ -89,8 +90,8 @@ test('sifre degisimi: bos birakilan korunur, istenirse ikiz kayit da degisir, bi
   v = (await c.state()).systems.find(x => x.name === 'ornek').version;
   assert.deepEqual((await c.saveSystem({ old: 'ornek', name: 'ornek', version: v, syncPassword: true, form: form({ password: 'yeni"ş' }) })).also, ['ornek-http']);
   assert.deepEqual(await Promise.all(['ornek', 'ornek-http', 'ornek-qa'].map(k => c.reveal('sap', k))), ['yeni"ş', 'yeni"ş', 'p1']);
-  // Windows'ta MCP sunucusu icin duz metin, Mac'te sifreli
-  assert.equal(r('cfg/systems.json').systems.ornek.password, MAC ? undefined : 'yeni"ş');
+  // Icinde duz metin sifre olan dosya kullanici istemeden cevrilmez
+  assert.equal(r('cfg/systems.json').systems.ornek.password, 'yeni"ş');
 });
 
 test('ad degisimi klasoru, VPN\'i ve varsayilani da duzeltir, sira korunur', async () => {
@@ -113,6 +114,17 @@ test('hatali giris ve cakisma yazmaz', async () => {
   assert.equal((await c.saveSystem({ old: null, name: 'yeni', form: form() })).field, 'password');
   assert.equal((await t('ornek', {}, { version: 'eski' })).conflict, true);
   assert.equal(fs.readFileSync(process.env.SAP_SYSTEMS_FILE, 'utf8'), before);
+});
+
+test('dosyayi ayni anda tek pencere yazar, yarida kalan kilit takilmaz', () => {
+  const lock = `${c.P.systems}.kilit`, old = new Date(Date.now() - 60000);
+  fs.writeFileSync(lock, '');
+  fs.utimesSync(lock, old, old);
+  c.updateJson(c.P.systems, x => { assert.ok(fs.existsSync(lock)); x.systems.ornek.user = 'U3'; return x; });
+  assert.throws(() => c.updateJson(c.P.systems, () => { throw new Error('dur'); }), /dur/);
+  const before = fs.statSync(c.P.systems).mtimeMs;
+  c.updateJson(c.P.systems, () => null);
+  assert.deepEqual([r('cfg/systems.json').systems.ornek.user, fs.statSync(c.P.systems).mtimeMs, fs.readdirSync(path.join(T, 'cfg')).filter(f => /kilit|yeni/.test(f))], ['U3', before, []]);
 });
 
 test('silme, yedek siniri, bozuk dosya', () => {
@@ -222,7 +234,7 @@ macTest('mac: SAP GUI biletle acilir, sifre reddedilince hic acilmaz', async () 
   const s = await fakeSap(200, 'AjExMDAgAA9wb3J0YWw6dGVzdA==');
   w('logon.xml', `<Service type="SAPGUI" name="Dev" systemid="ABC" server="127.0.0.1:${s.port}"/>`);
   w('cfg/systems.json', { systems: { a: { url: s.url, user: 'U', password: 'a&b ş', client: '100' } } });
-  await c.state();   // sifre artik dosyada sifreli
+  await c.handle('seal');
   assert.match(r('cfg/systems.json').systems.a.passwordEnc, /^mac1:/);
   assert.deepEqual(await c.openGui('a'), { ok: true, name: 'a', entry: 'Dev' });
   assert.match(s.seen[0], / U:a&b ş$/);
@@ -267,18 +279,25 @@ macTest('mac: SAP GUI for Java dogru dizgiyle acilir, router ve en yeni surum ku
   assert.match((await c.openGui('a')).error, /SAP GUI for Java bulunamadı/);
 });
 
-macTest('mac: SAP sifreleri de sifreli durur, duz yazilmis olanlar ve yedekler cevrilir', async () => {
+test('SAP sifreleri sifreli durur, duz yazilmis olanlar ve yedekler cevrilir', async () => {
   const files = () => [c.P.systems, ...fs.readdirSync(c.P.backup).filter(f => /^systems-\d/.test(f)).map(f => path.join(c.P.backup, f))];
   const plain = () => files().filter(f => /Gizli|baska|Yeni=1/.test(fs.readFileSync(f, 'utf8')));
   const e = { url: 'https://h', client: '100', user: 'U' };
   w('cfg/systems.json', { systems: { a: { ...e, password: 'Gizli&ş1', not: 1 }, b: { ...e, url: 'http://h:8000', password: 'Gizli&ş1' }, c: { ...e, password: 'baska' }, d: { ...e, password: 'env:SIFREM' } } });
   c.updateJson(c.P.systems, x => x);   // eski surumun biraktigi gibi duz metinli bir yedek
-  assert.ok(plain().length >= 2);
-  const s = await c.state();
-  assert.deepEqual([s.errors, s.systems.map(x => [x.name, x.hasPassword, x.same])], [[], [['a', true, ['b']], ['b', true, ['a']], ['c', true, []], ['d', true, []]]]);
+  // Dosyayi okuyan eski bir MCP sunucusu olabilir: "Şifrele" denene kadar her sey eskisi gibi, icinde sifrelisi olsa da
+  c.updateJson(c.P.systems, x => { x.systems.z = { ...e, passwordEnc: 'x' }; return x; });
+  let s = await c.state();
+  assert.deepEqual([s.clear, s.sealed, plain().length >= 2, r('cfg/systems.json').systems.a.password], [true, false, true, 'Gizli&ş1']);
+  c.updateJson(c.P.systems, x => { delete x.systems.z; return x; });
+  await c.handle('seal');
+  s = await c.state();
+  assert.deepEqual([s.errors, s.clear, s.sealed, s.systems.map(x => [x.name, x.hasPassword])], [[], false, true, [['a', true], ['b', true], ['c', true], ['d', true]]]);
+  assert.deepEqual([await c.handle('twins', { name: 'a' }), await c.handle('twins', { name: 'c' })], [['b'], []]);
   assert.deepEqual(plain(), []);
-  for (const f of files()) assert.equal(fs.statSync(f).mode & 0o077, 0, f);
+  if (MAC) for (const f of files()) assert.equal(fs.statSync(f).mode & 0o077, 0, f);
   const now = r('cfg/systems.json').systems;
+  assert.match(now.a.passwordEnc, MAC ? /^mac1:/ : /^01000000d08c9ddf0115d1118c7a00c04fc297eb[0-9a-f]+$/);
   assert.deepEqual([now.a.password, now.a.not, now.d.password, now.d.passwordEnc], [undefined, 1, 'env:SIFREM', undefined]);
   assert.deepEqual(await Promise.all(['a', 'c', 'd'].map(k => c.reveal('sap', k))), ['Gizli&ş1', 'baska', 'env:SIFREM']);
   const before = fs.readFileSync(c.P.systems, 'utf8');
@@ -292,6 +311,86 @@ macTest('mac: SAP sifreleri de sifreli durur, duz yazilmis olanlar ve yedekler c
   assert.equal(await c.reveal('sap', 'a'), 'Yeni=1');
   await save('env:SIFREM');
   assert.deepEqual([r('cfg/systems.json').systems.a.password, r('cfg/systems.json').systems.a.passwordEnc], ['env:SIFREM', undefined]);
+  // Cevrilmis dosyaya sonradan elle yazilan (ya da eski surumun kaydettigi) sifre kendiliginden cevrilir, yeni yazilan gecerlidir
+  c.updateJson(c.P.systems, x => { x.systems.b.password = 'Yeni=1x'; return x; });
+  assert.deepEqual([(await c.state()).errors, await c.reveal('sap', 'b'), plain(), r('cfg/systems.json').systems.b.password], [[], 'Yeni=1x', [], undefined]);
+  // Elle "password" alanina tasinan sifreli metin de sifredir: acilir, SAP'a oldugu gibi gitmez, ikinci kez sifrelenmez
+  c.updateJson(c.P.systems, x => { x.systems.b.password = x.systems.b.passwordEnc; delete x.systems.b.passwordEnc; return x; });
+  const moved = r('cfg/systems.json').systems.b.password;
+  assert.deepEqual([(await c.state()).clear, await c.reveal('sap', 'b'), r('cfg/systems.json').systems.b.password], [false, 'Yeni=1x', moved]);
+  // SAProuter adresinin icindeki sifre de cevrilir, sifresiz adres oldugu gibi kalir
+  const route = '/H/r1/S/3299/W/Gizli r/H/r2';
+  c.updateJson(c.P.systems, x => { x.systems.b.saprouter = route; x.systems.c.saprouter = '/H/r1/S/3299'; return x; });
+  assert.deepEqual((await c.state()).errors, []);
+  const routed = r('cfg/systems.json').systems;
+  assert.deepEqual([plain(), routed.b.saprouter, await c.unprotect(routed.b.saprouterEnc), routed.c.saprouter, routed.c.saprouterEnc], [[], undefined, route, '/H/r1/S/3299', undefined]);
+  // Bos ya da hepsi elle sifrelenmis dosyada yeni sifre de sifreli yazilir
+  for (const systems of [undefined, { elle: { ...e, passwordEnc: now.a.passwordEnc } }]) {
+    w('cfg/systems.json', { systems });
+    assert.equal((await c.saveSystem({ old: null, name: 'ilk', form: form({ password: 'Gizli' }) })).ok, true);
+    assert.deepEqual([plain(), await c.reveal('sap', 'ilk'), r('cfg/systems.json').sifreli], [[], 'Gizli', true]);
+  }
+  // Bozuk dosyaya dokunulmaz, hata iletisinde dosyadan parca (sifre olabilir) gecmez
+  w('cfg/systems.json', '{ "systems": { "a": { "password": "Gizli" "user": 1 } } }');
+  s = await c.state();
+  assert.match(s.errors.join(), /systems\.json okunamadı, JSON biçimi bozuk \(satır 1, sütun \d+\)/);
+  assert.doesNotMatch(s.errors.join(), /Gizli/);
+});
+
+winTest('acilamayan sifre: neden soylenir, SAP GUI acilmaz, dosya bozulmaz', async () => {
+  const [good] = await c.protectAll(['Gizli']);
+  const e = { url: 'https://h', client: '100', user: 'U' };
+  w('cfg/systems.json', { systems: { a: { ...e, passwordEnc: good.slice(0, -8) }, b: { ...e, passwordEnc: 'mac1:AAAA' }, c: { ...e, passwordEnc: good } } });
+  await assert.rejects(c.reveal('sap', 'a'), /Windows hesabıyla açılamadı.*yeniden gir/);
+  await assert.rejects(c.reveal('sap', 'b'), /Mac'te kaydedilmiş.*yeniden gir/);
+  assert.deepEqual([await c.reveal('sap', 'c'), await c.handle('twins', { name: 'c' }), await c.handle('twins', { name: 'a' })], ['Gizli', [], []]);
+  const srv = net.createServer(s => s.destroy()).listen(0, '127.0.0.1');
+  await new Promise(x => srv.on('listening', x));
+  srv.unref();
+  w('logon.xml', `<Service type="SAPGUI" name="Dev" systemid="X" server="127.0.0.1:${srv.address().port}"/>`);
+  c.updateJson(c.P.systems, x => { x.systems.a.gui = 'Dev'; return x; });
+  assert.match((await c.openGui('a')).error, /^a: .*yeniden gir/);
+  srv.close();
+  // Zor sifreler: tirnak, bosluk, Turkce harf, emoji, cok uzun
+  const hard = [' "a b" ', "'$x`n%PATH%", 'ğüşıöçİ€', '😀', 'x'.repeat(5000), 'env', '\\'];
+  const enc = await c.protectAll(hard);
+  w('cfg/systems.json', { systems: Object.fromEntries(enc.map((p, i) => [`s${i}`, { ...e, user: `U${i}`, passwordEnc: p }])) });
+  assert.deepEqual(await Promise.all(hard.map((_, i) => c.reveal('sap', `s${i}`))), hard);
+});
+
+winTest('sifre panoya kopyalanir, Windows pano gecmisine girmez', async () => {
+  const x = await mac.run(process.execPath, [path.join(__dirname, 'deneme', 'pano-dene.js')]);
+  assert.equal(x.code, 0, x.out + x.err);
+});
+
+test('VS Code listesi: sag tik menusu kayda gore degisir, kopyalama komutlari dogru seyi ister', async () => {
+  const Module = require('module'), load = Module._load, ran = [], shown = [], cmds = {}, none = () => ({ dispose() {} });
+  let tree;
+  const vscode = {
+    EventEmitter: class { event = none; fire() {} }, ThemeIcon: class {}, TreeItem: class { constructor(label) { this.label = label; } }, TreeItemCollapsibleState: {}, ProgressLocation: {},
+    workspace: { onDidChangeWorkspaceFolders: none }, commands: { registerCommand: (id, fn) => { cmds[id] = fn; } },
+    window: { createTreeView: (_, o) => { tree = o.treeDataProvider; return { visible: true, onDidChangeVisibility: none }; }, withProgress: (_, fn) => fn(), setStatusBarMessage: t => shown.push(t), showErrorMessage: t => shown.push(t), showQuickPick: async l => l[1] },
+  };
+  Module._load = (id, ...a) => (id === 'vscode' ? vscode : load(id, ...a));
+  let view;
+  try { view = require('./liste.js').register(async (cmd, a) => { ran.push([cmd, a]); if (a.name === 'yalin') throw new Error('olmadi'); }); } finally { Module._load = load; }
+  const { menus, commands } = require('./package.json').contributes;
+  assert.deepEqual(menus['view/item/context'].map(m => m.command).filter(id => !cmds[id]), []);
+  const item = label => { const el = tree.getChildren().flatMap(g => tree.getChildren(g)).find(f => f.label === label); return { el, value: tree.getTreeItem(el).contextValue }; };
+  const titles = (label, inline) => menus['view/item/context'].filter(m => m.group.startsWith('inline') === inline && new RegExp(m.when.match(/viewItem =~ \/(.+)\/$/)[1]).test(item(label).value))
+    .map(m => commands.find(x => x.command === m.command).title);
+  const base = ['Aç', 'Bu pencerede aç'], end = 'Dosya Gezgini\'nde göster';
+  assert.deepEqual([titles('ornek / app', true), titles('ornek / app', false), titles('sirket', true), titles('sirket', false)],
+    [['SAP şifresini kopyala', 'SAP GUI aç'], [...base, 'SAP GUI aç', 'SAP kullanıcısını kopyala', 'SAP şifresini kopyala', end], [], [...base, end]]);
+  c.updateJson(c.P.vpn, x => { x.ornek.passwordEnc = 'x'; x.iki = { type: 'checkpoint', passwordEnc: 'x', sap_systems: ['ornek'] }; return x; });
+  c.updateJson(c.P.systems, x => { delete x.systems.ornek.password; return x; });
+  view.refresh();
+  assert.deepEqual([titles('ornek / app', true), titles('ornek / app', false)], [['SAP GUI aç'], [...base, 'SAP GUI aç', 'SAP kullanıcısını kopyala', 'VPN şifresini kopyala', end]]);
+  const { el } = item('ornek / app');
+  for (const k of ['Kullanici', 'Sifre', 'VpnSifre']) await cmds[`projeler.klasor${k}`](el);
+  assert.deepEqual(ran, [['copy', { text: 'U' }], ['copy', { secret: true, kind: 'sap', name: 'ornek' }], ['copy', { secret: true, kind: 'vpn', name: 'iki' }]]);
+  await cmds['projeler.klasorSifre']({ ...el, system: 'yalin' });
+  assert.deepEqual(shown, ['$(check) ornek kullanıcısı kopyalandı', '$(check) ornek SAP şifresi kopyalandı', '$(check) iki VPN şifresi kopyalandı', 'olmadi']);
 });
 
 macTest('mac: sifre dosyasi korumali, baska anahtarla ve Windows sifresiyle acilmaz', async () => {
@@ -676,8 +775,8 @@ test('checkpoint: supheli durumda giris yapilmaz, onceki giristen sonra beklenir
   await cpProfile('sif"re');
   assert.equal((await cp.connect('satis')).reason, 'letters');
   await cpProfile();
-  const steps = [];
-  fakeCp({ old: `${stamp()} Starting new connection (1)\n${stamp()} Failed to connect (1)\n`, log: ['Connection was successfully established (1)'] });
+  const steps = [], at = stamp(new Date(Date.now() + 2000));   // mesgul bilgisayarda sifrenin acilmasi bekleme suresini gecmesin
+  fakeCp({ old: `${at} Starting new connection (1)\n${at} Failed to connect (1)\n`, log: ['Connection was successfully established (1)'] });
   assert.ok((await cp.connect('satis', { onStep: s => steps.push(s) })).ok && steps.some(s => /bekleniyor/.test(s) && /SMS/.test(s)));
   const sent = fakeCp({ changed: 'ABC DEF', log: ['Connection was successfully established (1)'] });
   assert.deepEqual([(await cp.connect('satis', { acceptCert: true })).ok, sent], [true, ['connectgui', 'trust', 'connect']]);

@@ -26,8 +26,12 @@ const P = {
 function readJson(file) {
   if (!fs.existsSync(file)) return {};
   let v;
-  try { v = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
-  catch (e) { throw new Error(`${path.basename(file)} okunamadı: ${e.message}`); }
+  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  try { v = JSON.parse(text); } catch (e) {
+    // Node'un mesaji hatanin cevresindeki metni de yazar, orada sifre olabilir: yalnizca yeri soylenir.
+    const at = /line (\d+) column (\d+)/.exec(e.message);
+    throw new Error(`${path.basename(file)} okunamadı, JSON biçimi bozuk${at ? ` (satır ${at[1]}, sütun ${at[2]})` : ''}. Eksik tırnak ya da virgül olabilir.`);
+  }
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${path.basename(file)} beklenen biçimde değil`);
   return v;
 }
@@ -38,24 +42,53 @@ function backups(prefix) {
   return fs.existsSync(P.backup) ? fs.readdirSync(P.backup).filter(f => mine.test(f)).sort().reverse().map(f => path.join(P.backup, f)) : [];
 }
 
-/** Dosyayi yeniden okur, degisikligi uygular, eskisini yedekler, tek hamlede yazar. */
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Dosyayi ayni anda tek surec yazar (exe, VS Code pencereleri, sap.js): yoksa birinin kaydettigi sifre oburunun yazdigiyla silinirdi. */
+function alone(file, fn) {
+  const lock = `${file}.kilit`;
+  for (const t0 = Date.now(); ;) {
+    try { fs.closeSync(fs.openSync(lock, 'wx')); break; } catch (e) {
+      if (!['EEXIST', 'EPERM', 'EBUSY'].includes(e.code)) throw e;
+      if (Date.now() - t0 > 5000) throw new Error(`${path.basename(file)} yazılamadı, başka bir pencere kullanıyor. Yeniden dene.`);
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.unlinkSync(lock); } catch { /* sahibi sildi */ }   // yarida kalan surecin kilidi
+      pause(20);
+    }
+  }
+  try { return fn(); } finally { fs.rmSync(lock, { force: true, maxRetries: 5 }); }
+}
+
+/** Dosyayi yeniden okur, degisikligi uygular, eskisini yedekler, tek hamlede yazar. change bos donerse dosyaya dokunulmaz. */
 function updateJson(file, change, backup = true) {
-  const root = change(readJson(file));
   // Dosyalarda sifre var: Mac'te yalnizca bu kullanici okuyabilsin (Windows'ta klasor izinleri zaten boyle, mode etkisiz).
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.yeni`;
-  fs.writeFileSync(tmp, JSON.stringify(root, null, 2), { mode: 0o600 });
-  if (backup && fs.existsSync(file)) {
-    const prefix = path.basename(file, '.json');
-    const d = new Date(), p = (n, l = 2) => String(n).padStart(l, '0');
-    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
-    fs.mkdirSync(P.backup, { recursive: true, mode: 0o700 });
-    const copy = path.join(P.backup, `${prefix}-${stamp}.json`);
-    fs.copyFileSync(file, copy);
-    if (MAC) fs.chmodSync(copy, 0o600);
-    backups(prefix).slice(10).forEach(f => fs.unlinkSync(f));   // son 10 tanesi kalir
-  }
-  fs.renameSync(tmp, file);
+  alone(file, () => {
+    const root = change(readJson(file));
+    if (!root) return;
+    // Gecici ad surece ozel: 1.5.0 kilidi bilmez ve ".yeni" adini kullanir. Yarida kalmis olanlar burada silinir.
+    const dir = path.dirname(file), base = path.basename(file);
+    for (const f of fs.readdirSync(dir)) if (f.startsWith(`${base}.`) && /\.\d+\.yeni$/.test(f)) fs.rmSync(path.join(dir, f), { force: true });
+    const tmp = `${file}.${process.pid}.yeni`;
+    // flush: elektrik kesilirse ad degismis ama icerik diske inmemis olmasin.
+    fs.writeFileSync(tmp, JSON.stringify(root, null, 2), { mode: 0o600, flush: true });
+    if (backup && fs.existsSync(file)) {
+      const prefix = path.basename(file, '.json');
+      const d = new Date(), p = (n, l = 2) => String(n).padStart(l, '0');
+      const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
+      fs.mkdirSync(P.backup, { recursive: true, mode: 0o700 });
+      const copy = path.join(P.backup, `${prefix}-${stamp}.json`);
+      fs.copyFileSync(file, copy);
+      if (MAC) fs.chmodSync(copy, 0o600);
+      backups(prefix).slice(10).forEach(f => fs.rmSync(f, { force: true }));   // son 10 tanesi kalir
+    }
+    // Windows: dosyayi o an okuyan bir program (MCP sunucusu, virus tarayici) varsa degistirmeye izin verilmez, kisa surer.
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, file); return; } catch (e) {
+        if (i === 40 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) { fs.rmSync(tmp, { force: true }); throw e; }
+        pause(25);
+      }
+    }
+  });
 }
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -72,68 +105,123 @@ function setText(o, key, value) { if (value === '') delete o[key]; else if (str(
 
 // ------------------------------------------------------------------ PowerShell (sifreleme, kayit defteri)
 
-function powershell(script, input = '') {
-  return new Promise((resolve, reject) => {
-    const exe = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const c = spawn(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
-    let out = '', err = '';
-    c.stdout.on('data', d => { out += d; });
-    c.stderr.on('data', d => { err += d; });
-    c.on('error', reject);
-    c.on('close', code => (code === 0 ? resolve(out.trim()) : reject(new Error(err.trim().split('\n')[0] || `PowerShell ${code}`))));
-    c.stdin.end(input);
+/** Doner: { child, run }. Betik girdisini bekler, run girdiyi verir ve ciktiyi doner. */
+function startPowershell(script) {
+  const exe = path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // PSModulePath: PowerShell 7'den acilan programa kalan yol, Windows PowerShell'e yanlis moduller yukletir ve hicbir sifre acilmaz.
+  const child = spawn(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, env: { ...env, PSModulePath: undefined } });
+  let out = '', err = '', late = false;
+  const done = new Promise((resolve, reject) => {
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { err += d; });
+    child.on('error', reject);
+    child.on('close', code => (code === 0 ? resolve(out.trim()) : reject(new Error(late ? 'Windows PowerShell 30 saniyede cevap vermedi. Yeniden dene.' : err.trim().split('\n')[0] || `PowerShell ${code}`))));
   });
+  done.catch(() => {});                 // onceden acilan surec kullanilmadan biterse
+  child.stdin.on('error', () => {});    // acilamadiysa nedenini done soyler
+  return { child, run(input) {
+    const timer = setTimeout(() => { late = true; child.kill(); }, 30000);
+    child.stdin.end(input);
+    return done.finally(() => clearTimeout(timer));
+  } };
 }
+const powershell = (script, input = '') => startPowershell(script).run(input);
 
-// VPN sifresi yalnizca bu Windows hesabinin acabilecegi bicimde saklanir (DPAPI).
-// Bicim ConvertFrom-SecureString ile ayni: baglanma betikleri ConvertTo-SecureString ile okur. Mac'te Anahtar Zinciri (mac.js).
-const dpapiProtect = plain => powershell(
-  '$ErrorActionPreference="Stop"; $p=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); ConvertTo-SecureString $p -AsPlainText -Force | ConvertFrom-SecureString',
-  Buffer.from(plain, 'utf16le').toString('base64'));
-const dpapiUnprotect = async enc => Buffer.from(await powershell(
-  '$ErrorActionPreference="Stop"; $s=ConvertTo-SecureString ([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Object Net.NetworkCredential("",$s)).Password))',
-  enc), 'base64').toString('utf16le');
-const protect = MAC ? mac.protect : dpapiProtect;
+// Dosyadaki sifreyi yalnizca bu Windows hesabi acabilir (DPAPI). Bicim ConvertFrom-SecureString ile ayni, MCP sunucusu da oyle okur.
+// Mac'te Anahtar Zinciri (mac.js). PowerShell'in acilmasi yarim saniye surer, o yuzden sifreler liste olarak tek seferde islenir.
+const DPAPI = /^01000000d08c9ddf[0-9a-f]+$/i;
+const utf16 = s => Buffer.from(s, 'utf16le').toString('base64');
+// Sifre PowerShell'de komut parametresi ya da boru hatti ciktisi olmaz: sirket bilgisayarlarinda ikisi de kayda gecebilir.
+const PS_TEXT = '[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($v))';        // $v: utf16() ile giden metin
+const PS_OPEN = '[Net.NetworkCredential]::new("",(ConvertTo-SecureString $v)).Password';      // $v: sifreli deger
+const PS_SEAL = '([Net.NetworkCredential]::new("",$p).SecurePassword | ConvertFrom-SecureString)';
+
+/** Listedeki her deger icin body'yi calistirir ($v), her birinin $r cevabini doner. */
+async function psEach(list, body) {
+  if (!list.length) return [];
+  const out = (await powershell(`$ErrorActionPreference="Stop"; foreach ($v in [Console]::In.ReadToEnd() -split "\\s+") { if ($v) { ${body}; [Console]::Out.WriteLine($r) } }`, list.join('\n'))).split(/\s+/);
+  if (out.length !== list.length) throw new Error('PowerShell beklenen cevabı vermedi');
+  return out;
+}
+const inTurn = async (list, fn) => { const out = []; for (const x of list) out.push(await fn(x)); return out; };
+
+/** Sifreler. Windows'ta her deger ayni anda geri acilip karsilastirilir: acilamayacak bir sey duz metnin yerine gecmesin. */
+const protectAll = MAC ? list => inTurn(list, mac.protect)
+  : list => psEach(list.map(utf16), `$p=${PS_TEXT}; $r=$v=${PS_SEAL}; if (-not $p.Equals(${PS_OPEN})) { throw "sifre geri acilamadi" }`);
+/** Acar, acilamayan null olur. */
+const unprotectAll = MAC ? list => inTurn(list, e => mac.unprotect(e).catch(() => null)) : async list => {
+  const mine = list.filter(e => DPAPI.test(e));
+  // Ilk komut modulu yukler: yuklenemezse bu "acilamadi" sayilmasin, hata verilsin.
+  const out = mine.length ? await psEach(mine, `$null=Get-Command ConvertTo-SecureString; try { $r="+" + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(${PS_OPEN})) } catch { $r="-" }`) : [];
+  const text = new Map(mine.map((e, i) => [e, out[i][0] === '+' ? Buffer.from(out[i].slice(1), 'base64').toString('utf16le') : null]));
+  return list.map(e => (text.has(e) ? text.get(e) : null));
+};
+const cannotOpen = enc => new Error(`${enc.startsWith(mac.PREFIX) ? 'Bu şifre Mac\'te kaydedilmiş, Windows\'ta açılamaz' : 'Şifre bu Windows hesabıyla açılamadı, başka bir hesapta ya da bilgisayarda kaydedilmiş'}. Şifreyi yeniden gir.`);
+const protect = async plain => (await protectAll([plain]))[0];
 const unprotect = MAC ? mac.unprotect : async enc => {
-  if (enc.startsWith(mac.PREFIX)) throw new Error('Bu şifre Mac\'te kaydedilmiş, Windows\'ta açılamaz. Şifreyi yeniden gir.');
-  return dpapiUnprotect(enc);
+  const [p] = await unprotectAll([enc]);
+  if (p === null) throw cannotOpen(enc);
+  return p;
 };
 
 // ------------------------------------------------------------------ SAP sifresi
-// Windows'ta systems.json icinde duz metindir, cunku MCP sunucusu da oradan okur. Mac'te VPN sifresi gibi sifreli durur, ama ayri alanda
-// (passwordEnc): "password" alaninda olsaydi eski bir MCP sunucusu sifreli metni SAP'a yollar, hesap kilitlenirdi.
+// Sifreli hali ayri alandadir (passwordEnc): "password" alaninda olsaydi eski bir MCP sunucusu sifreli metni SAP'a yollar, hesap kilitlenirdi.
 
 const hasPassword = s => !!(s && (s.password || s.passwordEnc));
 const isRef = v => str(v).startsWith('env:');   // sifrenin kendisi degil, okunacagi ortam degiskeni
+const isEnc = v => DPAPI.test(str(v)) || str(v).startsWith(mac.PREFIX);
+/** Kaydin sifresi, biri dolu: { plain } ya da { enc }. Elle "password" alanina tasinmis sifreli metin de sifrelidir, SAP'a sifre diye gitmesin. */
+const secretOf = s => (s.password && !isEnc(s.password) ? { plain: str(s.password), enc: '' } : { plain: '', enc: str(s.password || s.passwordEnc) });
+/** Kayitta duz metin duran gizli alanlar: sifre ve icinde sifre gecen SAProuter adresi (/H/sunucu/S/3299/W/sifre). Sifrelisi "<alan>Enc" olur. */
+const clearFields = s => (isObj(s) ? ['password', 'saprouter'].filter(k => s[k] && ['string', 'number'].includes(typeof s[k]) && (k === 'password' ? !isRef(s[k]) && !isEnc(s[k]) : /\/[WP]\/[^/]/i.test(s[k]))) : []);
+
+/** Yeni sifre bu dosyaya sifreli mi yazilir? Dosyayi MCP sunucusu da okur, eski surumu sifreliyi acamaz ve Claude SAP'a baglanamaz olur.
+ *  Bu yuzden icinde sifresiz kayit olan dosya, kullanici "Şifrele" deyip isaretletmeden cevrilmez. Yeni dosya bastan sifrelidir. */
+const isSealed = root => root.sifreli === true || !Object.values(root.systems || {}).some(s => hasPassword(s) && !secretOf(s).enc);
 
 /** Kayitta yazan sifre. Sifreli olan acilamazsa hata verir. */
-const savedPassword = async s => (s.password ? str(s.password) : s.passwordEnc ? unprotect(str(s.passwordEnc)) : '');
+const savedPassword = async s => { const { plain, enc } = secretOf(s); return enc ? unprotect(enc) : plain; };
 
 /** Sifreyi kayda yazacak islev. Sifreleme beklettigi icin dosya acilmadan once hazirlanir. */
 async function passwordWriter(plain) {
-  const enc = MAC && !isRef(plain) ? await protect(plain) : '';
+  const enc = isRef(plain) || !isSealed(readJson(P.systems)) ? '' : await protect(plain);
   return s => { if (enc) { delete s.password; s.passwordEnc = enc; } else { delete s.passwordEnc; s.password = plain; } };
 }
 
 /** Ayni hesabin (sunucu, client, kullanici) ayni sifreyle kayitli obur adlari. */
 async function twinsOf(systems, name) {
-  const s = systems[name], pass = x => savedPassword(x).catch(() => null), out = [];
-  const others = Object.keys(systems).filter(k => k !== name && isObj(systems[k]) && hostOf(systems[k].url) === hostOf(s.url) && str(systems[k].client) === str(s.client) && norm(systems[k].user) === norm(s.user));
-  const mine = others.length ? await pass(s) : null;
-  if (mine !== null) for (const k of others) if (await pass(systems[k]) === mine) out.push(k);
-  return out;
+  const s = systems[name];
+  if (!isObj(s)) return [];
+  const names = Object.keys(systems).filter(k => k !== name && isObj(systems[k]) && hostOf(systems[k].url) === hostOf(s.url) && str(systems[k].client) === str(s.client) && norm(systems[k].user) === norm(s.user));
+  if (!names.length) return [];
+  const all = [s, ...names.map(k => systems[k])].map(secretOf), closed = all.filter(x => x.enc);
+  const opened = await unprotectAll(closed.map(x => x.enc));
+  const [mine, ...rest] = all.map(x => (x.enc ? opened[closed.indexOf(x)] : x.plain));
+  return mine ? names.filter((_, i) => rest[i] === mine) : [];
 }
 
-/** Mac'te duz metin yazilmis SAP sifrelerini (elle, eski surumle ya da baska bilgisayardan) sifreler. Panelin yedekleri de cevrilir,
- *  yoksa ayni sifreler orada okunur kalirdi. */
-async function sealSystems() {
-  if (!MAC) return;
+/** Duz metin duran SAP sifrelerini (eski surumden kalan, elle yazilan, baska bilgisayardan gelen) sifreler. Panelin yedekleri de
+ *  cevrilir, yoksa ayni sifreler orada okunur kalirdi. asked: kullanici "Şifrele" dedi. Yoksa yalnizca isaretli dosyada calisir. */
+async function sealSystems(asked) {
+  if (!asked && readJson(P.systems).sifreli !== true) return;
+  const clear = [];   // [dosya, kayit, alan, duz metin]
   for (const file of [P.systems, ...backups('systems')]) {
     let map;
-    try { map = readJson(file).systems; } catch { continue; }   // bozuk dosyayi state() bildirir
-    const plain = [];
-    for (const [k, s] of Object.entries(map || {})) if (isObj(s) && s.password && !isRef(s.password)) plain.push([k, s.password, await passwordWriter(str(s.password))]);
-    if (plain.length) updateJson(file, root => { for (const [k, old, write] of plain) if (isObj(root.systems[k]) && root.systems[k].password === old) write(root.systems[k]); return root; }, false);
+    try { map = readJson(file).systems || {}; } catch (e) { if (file === P.systems) throw e; continue; }   // bozuk yedek kalir
+    for (const [k, s] of Object.entries(map)) for (const f of clearFields(s)) clear.push([file, k, f, str(s[f])]);
+  }
+  const texts = [...new Set(clear.map(x => x[3]))], enc = await protectAll(texts);
+  for (const file of new Set([...(asked ? [P.systems] : []), ...clear.map(x => x[0])])) {
+    updateJson(file, root => {
+      if (!isObj(root.systems)) return null;   // yedek bu arada silinmis
+      let n = root.sifreli === true ? 0 : 1;
+      root.sifreli = true;
+      for (const [from, k, f, old] of clear) {
+        const s = from === file && root.systems[k];
+        if (clearFields(s).includes(f) && str(s[f]) === old) { delete s[f]; s[`${f}Enc`] = enc[texts.indexOf(old)]; n++; }
+      }
+      return n ? root : null;   // baska bir pencere bizden once cevirmis olabilir
+    }, false);
   }
 }
 
@@ -303,8 +391,9 @@ async function openGui(name) {
 
 const VPN_TYPES = { forticlient: 'FortiClient', globalprotect: 'GlobalProtect', checkpoint: 'Check Point', other: 'Diğer' };
 
-const vpnsOf = system => {
-  try { return Object.entries(readJson(P.vpn)).filter(([, v]) => isObj(v) && (v.sap_systems || []).some(s => norm(s) === norm(system))).map(([k]) => k); }
+/** Sistemin VPN profilleri. withPassword: yalnizca sifresi kayitli olanlar. */
+const vpnsOf = (system, withPassword) => {
+  try { return Object.entries(readJson(P.vpn)).filter(([, v]) => isObj(v) && (v.sap_systems || []).some(s => norm(s) === norm(system)) && (!withPassword || v.passwordEnc)).map(([k]) => k); }
   catch { return []; }
 };
 
@@ -367,10 +456,15 @@ async function openVpn(type) {
 
 async function state() {
   const st = { root: P.root, folders: folders(), systems: [], vpns: [], detected: [], logon: [], errors: [] };
-  let systems = {}, vpns = {};
-  try { await sealSystems(); } catch (e) { st.errors.push(`SAP şifreleri şifrelenemedi, dosyada düz metin duruyor: ${e.message}`); }
-  try { systems = systemMap(); } catch (e) { st.errors.push(e.message); }
+  let root = {}, vpns = {};
+  try {
+    root = readJson(P.systems);
+    try { await sealSystems(); root = readJson(P.systems); } catch (e) { st.errors.push(`SAP şifreleri şifrelenemedi, dosyada düz metin duruyor: ${e.message}`); }
+  } catch (e) { st.errors.push(e.message); }
   try { vpns = readJson(P.vpn); } catch (e) { st.errors.push(e.message); }
+  const systems = root.systems || {};
+  st.sealed = isSealed(root);
+  st.clear = Object.values(systems).some(s => clearFields(s).length > 0);
   st.logon = logonEntries().map(e => ({ name: e.name, server: e.server, sid: e.sid })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
 
   const names = Object.keys(systems).filter(k => isObj(systems[k]));
@@ -381,7 +475,6 @@ async function state() {
       name: k, url: str(s.url), host: hostOf(str(s.url)), client: str(s.client), user: str(s.user), language: str(s.language),
       insecureTls: s.insecureTls === true, readOnly: s.readOnly === true, description: str(s.description), gui: str(s.gui),
       auto: auto ? `${auto.name} (${auto.server})` : '', hasPassword: hasPassword(s), version: version(s),
-      same: await twinsOf(systems, k),
       folders: st.folders.filter(f => norm(f.system) === norm(k)).map(f => f.label),
       vpns: vpnsOf(k),
     });
@@ -396,10 +489,46 @@ async function state() {
   return st;
 }
 
-async function reveal(kind, name) {
-  if (kind === 'sap') return savedPassword(systemMap()[name] || {});
-  const enc = (readJson(P.vpn)[name] || {}).passwordEnc;
-  return enc ? unprotect(enc) : '';
+const entryOf = (kind, name) => (kind === 'sap' ? systemMap() : readJson(P.vpn))[name] || {};
+const reveal = (kind, name) => savedPassword(entryOf(kind, name));
+
+/** Girdi "acik <utf16()>" ya da "enc <sifreli deger>". Once panoyu bosaltir: olmazsa sifre kutusuna eskisi yapistirilmasin.
+ *  Isaret, Windows'un sifreyi pano gecmisinde (Win+V) tutmasini ve hesabin obur cihazlarina yollamasini onler. */
+const PS_COPY = `$ErrorActionPreference="Stop"; Add-Type -AssemblyName System.Windows.Forms; $null=ConvertTo-SecureString "x" -AsPlainText -Force; $d=New-Object Windows.Forms.DataObject
+  $k,$v=[Console]::In.ReadToEnd().Trim() -split " "; if (-not $v) { exit }   # kullanilmadan kapatildi
+  try { [Windows.Forms.Clipboard]::Clear() } catch { "dolu"; exit }
+  try { if ($k -eq "acik") { $p=${PS_TEXT} } else { $p=${PS_OPEN} } } catch { "kapali"; exit }
+  $d.SetText($p); $d.SetData("ExcludeClipboardContentFromMonitorProcessing",$false,(New-Object IO.MemoryStream(,[byte[]](0,0,0,0))))
+  try { [Windows.Forms.Clipboard]::SetDataObject($d,$true,10,100); "tamam" } catch { "dolu" }`;
+let spare = null;   // siradaki kopyalama icin girdisini bekleyen PowerShell
+/** PowerShell'in acilmasi ucte bir saniye, mesgul bilgisayarda birkac saniye surer; hazir bekleyeni 50 ms'de kopyalar.
+ *  Bir kopyalama yapip biter. Bu program kapaninca girdisi kapanir, o da kendiliginden biter. */
+function warmCopy() {
+  if (MAC || (spare && spare.child.exitCode === null && spare.child.signalCode === null)) return;
+  spare = startPowershell(PS_COPY);
+  for (const s of [spare.child, ...spare.child.stdio]) s.unref();   // program bunu beklemeden bitebilsin
+}
+
+let copying = Promise.resolve();
+/** Sifreyi panoya koyar: a.text formda yazilan, yoksa kayitli olan. Sirayla: en son istenen panoda kalir. */
+const copySecret = a => (copying = copying.catch(() => {}).then(() => copyNow(a)));
+async function copyNow(a) {
+  let { plain, enc } = a.text ? { plain: a.text, enc: '' } : secretOf(entryOf(a.kind, a.name));
+  if (!a.text && isRef(plain)) {
+    const name = plain.slice(4);
+    if (!(plain = str(env[name]))) throw new Error(`${a.name} şifresi ${name} ortam değişkeninde tutuluyor, o da boş`);
+  }
+  if (!plain && !enc) throw new Error(`${a.name} için kayıtlı şifre yok`);
+  if (MAC) return mac.copy(plain || await unprotect(enc));
+  if (enc && !DPAPI.test(enc)) throw cannotOpen(enc);
+  warmCopy();
+  const p = spare;
+  spare = null;
+  for (const s of [p.child, ...p.child.stdio]) s.ref();
+  const r = await p.run(enc ? `enc ${enc}` : `acik ${utf16(plain)}`).finally(warmCopy);
+  if (r === 'kapali') throw cannotOpen(enc);
+  if (r !== 'tamam') throw new Error('Pano şu an başka bir program tarafından kullanılıyor. Yeniden dene.');
+  return undefined;
 }
 
 // ------------------------------------------------------------------ kaydetme ve silme
@@ -429,8 +558,11 @@ async function saveSystem(req) {
   const all = systemMap();
   const twins = req.syncPassword && f.password && isObj(all[req.old]) ? await twinsOf(all, req.old) : [];
   const write = f.password ? await passwordWriter(f.password) : null;
+  let late = null;
   updateJson(P.systems, root => {
+    if (isSealed(root)) root.sifreli = true;
     root.systems = root.systems || {};
+    if ((late = checkEntry(root.systems, req))) return null;   // sifrelenirken baska bir pencere yazmis
     if (req.old && req.old !== req.name) {
       root.systems = renameKey(root.systems, req.old, req.name);
       if (root.defaultSystem === req.old) root.defaultSystem = req.name;
@@ -445,6 +577,7 @@ async function saveSystem(req) {
     for (const k of twins) if (isObj(root.systems[k])) write(root.systems[k]);
     return root;
   });
+  if (late) return late;
   if (req.old && req.old !== req.name) relink(req.old, req.name);
   return { ok: true, name: req.name, also: twins };
 }
@@ -477,7 +610,9 @@ async function saveVpn(req) {
   const bad = checkEntry(readJson(P.vpn), req);
   if (bad) return bad;
   const enc = f.password ? await protect(f.password) : '';
+  let late = null;
   updateJson(P.vpn, root => {
+    if ((late = checkEntry(root, req))) return null;
     if (req.old && req.old !== req.name) root = renameKey(root, req.old, req.name);
     const v = isObj(root[req.name]) ? root[req.name] : (root[req.name] = {});
     for (const k of ['type', 'tunnel', 'site', 'user']) setText(v, k, f[k]);
@@ -487,7 +622,7 @@ async function saveVpn(req) {
     setText(v, 'note', f.note);
     return root;
   });
-  return { ok: true, name: req.name };
+  return late || { ok: true, name: req.name };
 }
 
 function deleteVpn(name) {
@@ -501,6 +636,8 @@ async function handle(cmd, a) {
     case 'state': return state();
     case 'reach': return reachability();
     case 'reveal': return reveal(a.kind, a.name);
+    case 'twins': return twinsOf(systemMap(), a.name);
+    case 'seal': await sealSystems(true); return true;
     case 'gui': return openGui(a.name);
     case 'vpn': return openVpn(a.type);
     case 'folderSystem': setFolderSystem(a.path, a.system); return true;
@@ -513,6 +650,6 @@ async function handle(cmd, a) {
 }
 
 module.exports = {
-  P, handle, state, folders, powershell, setFolderSystem, reachability, systemReachable, systemMap, guiEntry, openGui, openVpn, vpnsOf, reveal,
-  saveSystem, deleteSystem, saveVpn, deleteVpn, protect, unprotect, updateJson, readJson, fold, slug, norm, canConnect, VPN_TYPES,
+  P, handle, state, folders, powershell, setFolderSystem, reachability, systemReachable, systemMap, guiEntry, openGui, openVpn, vpnsOf, hasPassword, reveal, copySecret, warmCopy,
+  saveSystem, deleteSystem, saveVpn, deleteVpn, protect, protectAll, unprotect, updateJson, readJson, fold, slug, norm, canConnect, VPN_TYPES,
 };

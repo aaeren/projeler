@@ -2,7 +2,7 @@
   "name": "projeler",
   "displayName": "Projeler",
   "description": "Klasör, SAP GUI ve VPN paneli",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "publisher": "yerel",
   "private": true,
   "license": "UNLICENSED",
@@ -19,22 +19,31 @@
       { "command": "projeler.klasorAc", "title": "Aç" },
       { "command": "projeler.klasorBurada", "title": "Bu pencerede aç" },
       { "command": "projeler.klasorGoster", "title": "Dosya Gezgini'nde göster" },
-      { "command": "projeler.klasorGui", "title": "SAP GUI aç", "icon": "$(vm)" }
+      { "command": "projeler.klasorGui", "title": "SAP GUI aç", "icon": "$(vm)" },
+      { "command": "projeler.klasorKullanici", "title": "SAP kullanıcısını kopyala" },
+      { "command": "projeler.klasorSifre", "title": "SAP şifresini kopyala", "icon": "$(key)" },
+      { "command": "projeler.klasorVpnSifre", "title": "VPN şifresini kopyala" }
     ],
     "viewsContainers": { "activitybar": [{ "id": "projeler", "title": "Projeler", "icon": "simge.svg" }] },
     "views": { "projeler": [{ "id": "projeler.liste", "name": "Projeler", "icon": "simge.svg" }] },
     "menus": {
       "view/title": [{ "command": "projeler.ac", "when": "view == projeler.liste", "group": "navigation" }],
       "view/item/context": [
-        { "command": "projeler.klasorGui", "when": "view == projeler.liste && viewItem == sap", "group": "inline" },
-        { "command": "projeler.klasorAc", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)$/", "group": "1_ac@1" },
-        { "command": "projeler.klasorBurada", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)$/", "group": "1_ac@2" },
-        { "command": "projeler.klasorGui", "when": "view == projeler.liste && viewItem == sap", "group": "2_sap" },
-        { "command": "projeler.klasorGoster", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)$/", "group": "3_dosya" }
+        { "command": "projeler.klasorSifre", "when": "view == projeler.liste && viewItem =~ /sifre/", "group": "inline@1" },
+        { "command": "projeler.klasorGui", "when": "view == projeler.liste && viewItem =~ /^sap/", "group": "inline@2" },
+        { "command": "projeler.klasorAc", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)/", "group": "1_ac@1" },
+        { "command": "projeler.klasorBurada", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)/", "group": "1_ac@2" },
+        { "command": "projeler.klasorGui", "when": "view == projeler.liste && viewItem =~ /^sap/", "group": "2_sap" },
+        { "command": "projeler.klasorKullanici", "when": "view == projeler.liste && viewItem =~ /kullanici/", "group": "3_kopyala@1" },
+        { "command": "projeler.klasorSifre", "when": "view == projeler.liste && viewItem =~ /sifre/", "group": "3_kopyala@2" },
+        { "command": "projeler.klasorVpnSifre", "when": "view == projeler.liste && viewItem =~ /vpn/", "group": "3_kopyala@3" },
+        { "command": "projeler.klasorGoster", "when": "view == projeler.liste && viewItem =~ /^(sap|klasor)/", "group": "4_dosya" }
       ],
       "commandPalette": [
         { "command": "projeler.klasorAc", "when": "false" }, { "command": "projeler.klasorBurada", "when": "false" },
-        { "command": "projeler.klasorGoster", "when": "false" }, { "command": "projeler.klasorGui", "when": "false" }
+        { "command": "projeler.klasorGoster", "when": "false" }, { "command": "projeler.klasorGui", "when": "false" },
+        { "command": "projeler.klasorKullanici", "when": "false" }, { "command": "projeler.klasorSifre", "when": "false" },
+        { "command": "projeler.klasorVpnSifre", "when": "false" }
       ]
     },
     "keybindings": [{ "command": "projeler.ac", "key": "ctrl+alt+p" }],
