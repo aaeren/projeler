@@ -27,7 +27,7 @@ Sonuç `dist\Projeler.exe`. Derlemeden, doğrudan kaynaktan çalıştırmak içi
 Node.js 18 ya da üstü ve Google Chrome (ya da Edge) yeter, `npm install` gerekmez:
 
 ```
-git clone https://github.com/aaeren/projeler.git
+git clone -b mac https://github.com/aaeren/projeler.git
 cd projeler
 open Projeler.command
 ```
