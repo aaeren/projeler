@@ -111,9 +111,24 @@ function apps(bases = env.PROJELER_MAC_UYGULAMALAR ? [env.PROJELER_MAC_UYGULAMAL
 const VPN_APP = { forticlient: /^forticlient/i, globalprotect: /^globalprotect/i, checkpoint: /^(check ?point|endpoint security)/i };
 const vpnApp = type => (VPN_APP[type] && apps().find(p => VPN_APP[type].test(path.basename(p)) && !/uninstall/i.test(path.basename(p)))) || null;
 
+/** FortiClient'in baglanti dosyasi: once bilinen yeri, yoksa Fortinet klasorlerindeki en yeni vpn.plist. Bulunamazsa null. */
+function fortiFile() {
+  const known = '/Library/Application Support/Fortinet/FortiClient/conf/vpn.plist';
+  if (env.PROJELER_FORTI_PLIST) return fs.existsSync(env.PROJELER_FORTI_PLIST) ? env.PROJELER_FORTI_PLIST : null;
+  if (fs.existsSync(known)) return known;
+  const find = (dir, depth) => {
+    let l; try { l = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+    return l.flatMap(d => (d.isDirectory() ? (depth ? find(path.join(dir, d.name), depth - 1) : []) : d.name === 'vpn.plist' ? [path.join(dir, d.name)] : []));
+  };
+  const time = f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
+  return ['/Library/Application Support/Fortinet', home('Library', 'Application Support', 'Fortinet'), home('Library', 'Application Support', 'FortiClient')]
+    .flatMap(d => find(d, 3)).sort((a, b) => time(b) - time(a))[0] || null;
+}
+
 /** FortiClient'ta tanimli baglantilar: [{ name, server, port, type, sso }] */
-async function fortiProfiles(file = env.PROJELER_FORTI_PLIST || '/Library/Application Support/Fortinet/FortiClient/conf/vpn.plist') {
-  if (!fs.existsSync(file)) return [];
+async function fortiProfiles(file = fortiFile()) {
+  if (!file) return [];
+  try { fs.accessSync(file, fs.constants.R_OK); } catch (e) { throw new Error(`FortiClient'ın bağlantı listesi okunamadı (${e.code}): ${file}`); }
   const r = await run('/usr/bin/osascript', ['-l', 'JavaScript', path.join(__dirname, 'forti.jxa')], `${JSON.stringify({ cmd: 'profiles', file })}\n`);
   let a; try { a = JSON.parse(r.out.trim().split('\n').pop()); } catch { a = {}; }
   if (!a.ok) throw new Error(`FortiClient'ın bağlantı listesi okunamadı. ${a.error || r.err.trim().split('\n')[0]}`);
@@ -219,4 +234,4 @@ function startGui(exe, params, ms = 2000) {
   });
 }
 
-module.exports = { MAC, dataDir, landscape, run, protect, unprotect, copy, open, show, vpnApp, fortiProfiles, sapGui, browser, vscode, guessEntry, guiRoute, guiParams, startGui, ticket, shortcut, openShortcut, PREFIX };
+module.exports = { MAC, dataDir, landscape, run, protect, unprotect, copy, open, show, vpnApp, fortiFile, fortiProfiles, sapGui, browser, vscode, guessEntry, guiRoute, guiParams, startGui, ticket, shortcut, openShortcut, PREFIX };

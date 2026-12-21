@@ -406,12 +406,26 @@ const canConnect = v => ['forticlient', 'checkpoint'].includes(v.type) && !!v.ha
 const slug = s => fold(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 let clientCache = null;
+let macClients = { key: null };
+
+/** Mac: FortiClient'in dosyasi degistikce yeniden okunur. Doner: { list, note }, note listenin neden bos oldugunu soyler. */
+async function macVpnClients() {
+  const file = mac.fortiFile();
+  if (!file) return { list: [], note: mac.vpnApp('forticlient') ? 'FortiClient kurulu ama kayıtlı bağlantı dosyası (vpn.plist) bulunamadı. Bağlantıyı elle ekleyebilirsin.' : '' };
+  let key = file; try { key += `|${fs.statSync(file).mtimeMs}`; } catch { /* okuma hatasi asagida soylenir */ }
+  if (macClients.key !== key) {
+    macClients = { key, result: mac.fortiProfiles(file).then(
+      l => ({ list: l.map(p => ({ type: 'forticlient', tunnel: p.name, site: `${p.server}:${p.port}` })), note: l.length ? '' : `FortiClient'ın dosyasında kayıtlı bağlantı yok: ${file}` }),
+      e => { macClients = { key: null }; return { list: [], note: e.message }; }) };
+  }
+  return macClients.result;
+}
 
 /** FortiClient ve GlobalProtect'te zaten tanimli baglantilar (Mac'te yalnizca FortiClient). */
 async function vpnClients() {
   if (env.SAP_PANEL_VPN_LISTE) return JSON.parse(env.SAP_PANEL_VPN_LISTE);
+  if (MAC) return (await macVpnClients()).list;
   const failed = () => { clientCache = null; return []; };
-  if (!clientCache && MAC) clientCache = mac.fortiProfiles().then(l => l.map(p => ({ type: 'forticlient', tunnel: p.name, site: `${p.server}:${p.port}` })), failed);
   if (!clientCache) {
     clientCache = powershell(`
 $l = @()
@@ -489,6 +503,7 @@ async function state() {
   }
   st.vpns.sort((a, b) => a.name.localeCompare(b.name));
   st.detected = await detectedVpns(vpns, systems);
+  st.vpnNote = MAC && !env.SAP_PANEL_VPN_LISTE ? (await macVpnClients()).note : '';
   return st;
 }
 

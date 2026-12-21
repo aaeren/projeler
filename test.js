@@ -470,6 +470,20 @@ macTest('mac: FortiClient baglantilari ve izinleri', async () => {
   const p = (name, port, more = '') => `<key>${name}</key><dict><key>Name</key><string>${name}</string><key>Server</key><string>vpn.x.com</string><key>ServerPort</key><integer>${port}</integer>${more}</dict>`;
   const f = process.env.PROJELER_FORTI_PLIST = w('vpn.plist', `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Profiles</key><dict>${p('Işık VPN ğş', 10443)}${p('Tarayici', 443, '<key>SSOEnabled</key><integer>1</integer>')}${p('Ipsec', 443, '<key>VpnType</key><integer>1</integer>')}</dict></dict></plist>`);
   assert.deepEqual((await mac.fortiProfiles(f)).sort((a, b) => b.port - a.port)[0], { name: 'Işık VPN ğş', server: 'vpn.x.com', port: 10443, type: 0, sso: false });
+  // Panel acikken eklenen baglanti da gorunur, okunamayan dosyanin nedeni soylenir
+  const list = process.env.SAP_PANEL_VPN_LISTE, plist = names => `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Profiles</key><dict>${names.map(n => p(n, 443)).join('')}</dict></dict></plist>`;
+  const look = async () => { const s = await c.state(); return [s.detected.map(x => x.tunnel), s.vpnNote]; };
+  delete process.env.SAP_PANEL_VPN_LISTE;
+  try {
+    const g = process.env.PROJELER_FORTI_PLIST = path.join(T, 'sonradan.plist');
+    assert.deepEqual((await look())[0], []);
+    w('sonradan.plist', plist([])); fs.utimesSync(g, 1, 1);
+    assert.match((await look())[1], /kayıtlı bağlantı yok/);
+    w('sonradan.plist', plist(['Yeni'])); fs.utimesSync(g, 2, 2);
+    assert.deepEqual(await look(), [['Yeni'], '']);
+    fs.chmodSync(g, 0); fs.utimesSync(g, 3, 3);
+    assert.match((await look())[1], /okunamadı \(EACCES\)/);
+  } finally { process.env.SAP_PANEL_VPN_LISTE = list; process.env.PROJELER_FORTI_PLIST = f; }
   // trust: pencereyi okuma izninin sirayla verilen cevaplari
   let trust, made = 0;
   class Fake extends FortiMac { start() { made++; this.win = { close() {}, send: async () => ({ trusted: trust.length > 1 ? trust.shift() : trust[0], pid: process.pid, who: 'Terminal' }) }; } }

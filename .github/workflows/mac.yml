@@ -7,6 +7,45 @@ on:
 permissions:
   contents: read
 jobs:
+  uygulama:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.16.0
+      - run: cd exe && npm ci
+      - run: bash exe/derle-mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Projeler-mac
+          path: dist/Projeler-mac.zip
+  uygulama-dene:
+    needs: uygulama
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PROJELER_DENE_RESIM: ${{ github.workspace }}/ekran
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Projeler-mac
+      - name: Projeler.app çift tıklama
+        run: |
+          ditto -x -k Projeler-mac.zip /Applications
+          codesign --verify --strict /Applications/Projeler.app
+          bash exe/dene-mac.sh /Applications/Projeler.app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran-uygulama-${{ matrix.os }}
+          path: ekran
   dene:
     strategy:
       fail-fast: false

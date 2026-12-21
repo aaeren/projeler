@@ -16,6 +16,8 @@ const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 const FILES = ['cekirdek.js', 'mac.js', 'vpn.js', 'vpn-ortak.js', 'vpn-mac.js', 'forti.js', 'forti.ps1', 'checkpoint.js', 'checkpoint-mac.js', 'checkpoint.ps1',
   'panel/panel.js', 'panel/panel.css', 'simge.png', 'package.json', 'exe/uygulama.js', 'exe/baslat.js'];
 const version = require('../package.json').version;
+/** Projeler.app'e girenler (exe/derle-mac.sh). */
+const macFiles = () => { checkRequires(); return [...FILES.filter(f => !f.endsWith('.ps1')), 'forti.jxa', 'checkpoint.exp']; };
 
 /** Exe'ye giren her dosyanin require ettigi yerel dosya da exe'de olmali. */
 function checkRequires() {
@@ -52,7 +54,7 @@ function checkPe(b) {
 }
 
 async function main() {
-  if (process.platform !== 'win32') throw new Error('Tek dosyalik exe yalnizca Windows icin. Mac\'te Projeler.command ile kaynaktan acilir.');
+  if (process.platform !== 'win32') throw new Error('Tek dosyalik exe yalnizca Windows icin. Mac\'te: bash exe/derle-mac.sh');
   checkRequires();
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(WORK, { recursive: true });
@@ -112,4 +114,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(e => { console.error(e.stack || e); process.exitCode = 1; });
-module.exports = { FILES, checkPe };
+module.exports = { FILES, macFiles, checkPe };

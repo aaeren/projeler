@@ -595,8 +595,9 @@
         h('button', { class: 'main', title: v.name, 'aria-label': v.name, onclick: () => { if (this.item !== v) this.open(v, fresh); } }, h('div', { class: 'title' }, v.name), h('div', { class: 'sub' }, [typeLabel(v.type), v.user || v.site].filter(Boolean).join('  ·  '))), !fresh && copyTools('vpn', v)));
       const f = l => l.filter(v => match(q, v.name, v.tunnel, v.user, v.site, typeLabel(v.type), v.systems.join(' ')));
       const a = f(S.vpns), b = f(S.detected);
-      if (!a.length && !b.length) return h('p', { class: 'empty' }, 'Uyan VPN yok.');
-      return [a.length && h('h3', {}, 'Bilgisi girilenler'), ...rows(a), b.length && h('h3', {}, 'Bilgisayarda tanımlı, bilgisi girilmemiş'), ...rows(b, true)].filter(Boolean);
+      const note = S.vpnNote && !q && h('p', { class: 'empty' }, S.vpnNote);
+      if (!a.length && !b.length) return note || h('p', { class: 'empty' }, 'Uyan VPN yok.');
+      return [note, a.length && h('h3', {}, 'Bilgisi girilenler'), ...rows(a), b.length && h('h3', {}, 'Bilgisayarda tanımlı, bilgisi girilmemiş'), ...rows(b, true)].filter(Boolean);
     }
     drawInfo() {
       const on = this.form.systems.filter(s => reach[s]);

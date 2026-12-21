@@ -1,6 +1,6 @@
 // Projeler.exe'nin giris noktasi (Node "single executable application", exe/derle.js uretir).
 // Exe'nin icindeki dosyalari %LOCALAPPDATA%\Projeler\uygulama\<surum> altina acar ve oradan calistirir:
-// PowerShell betikleri diskte olmali. Kaynak klasorden de calisir: node exe/baslat.js (Mac'te Projeler.command bunu yapar)
+// PowerShell betikleri diskte olmali. Mac'te dosyalar Projeler.app'in icinde acik durur (exe/derle-mac.sh). Kaynak klasorden de calisir: node exe/baslat.js (Mac'te Projeler.command bunu yapar)
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -24,7 +24,8 @@ function unpack() {
   return dir;
 }
 
-const load = inSea ? require('node:module').createRequire(path.join(unpack(), 'exe', 'baslat.js')) : require;
+const files = () => (process.platform === 'darwin' ? path.join(path.dirname(process.execPath), '..', 'Resources', 'app') : unpack());
+const load = inSea ? require('node:module').createRequire(path.join(files(), 'exe', 'baslat.js')) : require;
 const flags = process.argv.slice(1).filter(a => a.startsWith('--'));
 load('./uygulama.js').main(flags, inSea ? [] : [__filename]).catch(e => {
   const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : process.env.LOCALAPPDATA || os.tmpdir();

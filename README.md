@@ -1,6 +1,6 @@
 # Projeler
 
-SAP sistemlerini ve VPN profillerini tek pencerede toplayan küçük bir uygulama. SAP GUI'yi tek tıkla açar, VPN'e bağlanır. Windows için yazıldı, Mac'te kaynaktan çalışır ([aşağıda](#mac)). İki biçimde kullanılır: tek başına `Projeler.exe` ya da VS Code paneli. İkisi aynı koddan çıkar.
+SAP sistemlerini ve VPN profillerini tek pencerede toplayan küçük bir uygulama. SAP GUI'yi tek tıkla açar, VPN'e bağlanır. Windows için yazıldı, Mac sürümü de var ([aşağıda](#mac)). İki biçimde kullanılır: tek başına `Projeler.exe` ya da VS Code paneli. İkisi aynı koddan çıkar.
 
 ## İndirme
 
@@ -24,7 +24,11 @@ Sonuç `dist\Projeler.exe`. Derlemeden, doğrudan kaynaktan çalıştırmak içi
 
 ## Mac
 
-Node.js 18 ya da üstü ve Google Chrome (ya da Edge) yeter, `npm install` gerekmez:
+Tek uygulama: [Releases](../../releases) sayfasındaki en yeni `-mac` sürümünden `Projeler-mac.zip` dosyasını indirip açın, çıkan `Projeler.app` dosyasını Uygulamalar klasörüne taşıyın. Google Chrome ya da Edge kurulu olmalı, Node.js gerekmez. Apple ve Intel işlemcide çalışır, macOS 13.5 ya da üstü ister.
+
+Uygulama Apple hesabıyla imzalı olmadığı için macOS ilk açılışta engeller: Sistem Ayarları > Gizlilik ve Güvenlik > **Yine de Aç**. Yeni sürüm kurunca erişilebilirlik iznini de yeniden vermek gerekebilir.
+
+Kaynaktan çalıştırmak için Node.js 18 ya da üstü gerekir, `npm install` gerekmez:
 
 ```
 git clone -b mac https://github.com/aaeren/projeler.git
@@ -42,7 +46,7 @@ Sonraki açılışlarda Finder'da `Projeler.command` dosyasına çift tıklayın
 | VPN kodu | iPhone'a gelen SMS kendiliğinden okunur ([aşağıda](#iphonea-gelen-kod)). |
 | Şifreler | Dosyada AES-256-GCM ile şifreli durur, anahtarı Anahtar Zinciri'ndedir ([aşağıda](#macte-şifreler)). |
 | Durum ve günlük | `~/Library/Application Support/Projeler` |
-| Yok | Telefon bağlantısı, tek dosyalık uygulama, VS Code eklentisi (Mac'te denenmedi). |
+| Yok | Telefon bağlantısı, VS Code eklentisi (Mac'te denenmedi). |
 
 ### Mac'te şifreler
 
@@ -53,7 +57,7 @@ Anahtar, Anahtar Zinciri'ndeki **Projeler VPN** kaydıdır. Aynı Mac hesabında
 **FortiClient** (SSL VPN). Bir kez hazırlık ister:
 
 1. Bağlantıyı FortiClient'tan bir kez elle kurun. macOS ağ uzantısı ve VPN izinlerini o sırada sorar.
-2. Panelde **Bağlan**'a basın. macOS erişilebilirlik izni ister: Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik listesinde panelin söylediği adı (**Terminal** ya da **osascript**) açın. Panel izni görünce kendiliğinden devam eder.
+2. Panelde **Bağlan**'a basın. macOS erişilebilirlik izni ister: Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik listesinde panelin söylediği adı (**Projeler**, **Terminal** ya da **osascript**) açın. Panel izni görünce kendiliğinden devam eder.
 
 Bu izin geniştir: verdiğiniz addan çalışan her betik ekrandaki pencereleri okuyup kullanabilir. Vermek istemezseniz VPN'e elle bağlanın, panelin geri kalanı izinsiz çalışır. Tarayıcıdan giriş yapan (SSO) ve IPsec bağlantılarda otomatik giriş yoktur.
 
