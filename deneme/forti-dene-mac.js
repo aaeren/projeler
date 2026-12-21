@@ -121,6 +121,21 @@ async function banner() {
   return andCut(p);
 }
 
+/** Dusen senaryodan geriye ekran goruntusu, sahte sunucunun ve FortiClient'in o sirada yazdiklari kalir. */
+function keepLogs(n, since) {
+  const dir = process.env.PROJELER_DENE_RESIM;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  sh('/usr/sbin/screencapture', '-x', path.join(dir, `forti-${n}.png`));
+  if (fs.existsSync(log)) fs.copyFileSync(log, path.join(dir, `forti-${n}-sunucu.log`));
+  for (const d of ['/Library/Application Support/Fortinet/FortiClient/Logs', path.join(os.homedir(), 'Library', 'Logs', 'FortiClient')]) {
+    for (const f of fs.existsSync(d) ? fs.readdirSync(d) : []) {
+      const p = path.join(d, f), st = fs.statSync(p);
+      if (st.isFile() && st.mtimeMs >= since) fs.writeFileSync(path.join(dir, `forti-${n}-${f}`), fs.readFileSync(p).subarray(-60000));
+    }
+  }
+}
+
 (async () => {
   await setup(); await serve();
   let bad = 0;
@@ -132,7 +147,7 @@ async function banner() {
     let r; try { r = await run(); } catch (e) { r = { hata: e.stack }; }
     const got = {}; for (const l of lines()) if (['GIRIS', 'KOD'].includes(l.olay)) got[l.olay] = (got[l.olay] || 0) + 1;
     const ok = !r.hata && JSON.stringify(got) === JSON.stringify(want) && !!good(r);
-    if (!ok) { bad++; if (process.env.PROJELER_DENE_RESIM) { fs.mkdirSync(process.env.PROJELER_DENE_RESIM, { recursive: true }); sh('/usr/sbin/screencapture', '-x', path.join(process.env.PROJELER_DENE_RESIM, `forti-${bad}.png`)); } if (up()) await forti.disconnect(); }
+    if (!ok) { bad++; keepLogs(bad, t0); if (up()) await forti.disconnect(); }
     console.log(`  ${ok ? 'GECTI' : 'KALDI'}  ${((Date.now() - t0) / 1000).toFixed(1)}s  sunucuya giden: ${JSON.stringify(got)}  ${r.hata || JSON.stringify(r)}`);
   }
   server.kill();

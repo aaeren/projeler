@@ -44,8 +44,8 @@ class Login {
     if (/Connection was successfully established|Client is already connected/.test(t)) this.end('Connection was successfully established');
     else if (/Connection was cancell?ed/.test(t)) this.end('User cancelled the connection');
     else if (fail) this.end(`] Failed to connect\nReason: ${fail[1]}\n`);
-    // Sifre verildikten sonra kullanici ya da sifre yeniden soruluyorsa kabul edilmemistir. Ikinci kez yazilmaz.
-    else if (this.sent && LOGIN.test(this.question)) { this.end('] Failed to connect\nReason: Access denied\n'); mac.run(TRAC, ['disconnect']).then(() => this.leave()); }
+    // Sifre verildikten sonra kullanici ya da sifre yeniden soruluyorsa kabul edilmemistir. Ikinci kez yazilmaz, soruyu checkpoint.js'teki settle() kapatir.
+    else if (this.sent && LOGIN.test(this.question)) this.end('] Failed to connect\nReason: Access denied\n');
     // Programin yeni surumu ya da eski rotalar: giris sirasinda kurulum baslatilmaz.
     else if (/Would you like to (?:upgrade|update)\?[^\r\n]*$/.test(t)) this.type('n');
   }

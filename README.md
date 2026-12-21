@@ -76,7 +76,7 @@ GitHub'ın Mac makinelerinde (Apple ve Intel işlemci) sınanıyor:
 - **FortiClient**: gerçek programla (ücretsiz FortiClient VPN 7.4.3, macOS 26), sahte VPN sunucusuna karşı. Bağlanma, kesme, yanlış şifre, kod, bildirimden kod okuma, Türkçe harfli şifre ve ad, değişen sertifika.
 - **Check Point**: yalnızca programın taklidiyle. **Gerçek Check Point ile henüz denenmedi.**
 - **SAP GUI**: doğru dosya ve komutla açıldığı sahte bir programla görüldü. **Gerçek SAP GUI for Java ile giriş henüz denenmedi.** Açılmazsa ayrıntı `~/Library/Logs/sapgui.log` dosyasındadır.
-- **iPhone**: bildirim ve mesaj kaydı taklit edildi, gerçek bir iPhone ile henüz denenmedi.
+- **iPhone**: kod, macOS 15 ve 26'da ekrandaki bildirimden okundu, ama bildirimi bir deneme programı gönderdi. Gerçek bir iPhone ile henüz denenmedi.
 
 Kendiniz denemek için (gerçek ayarlara dokunmaz): `node --test test.js` ve `node exe/dene.js` (Node 22 ya da üstü ister).
 

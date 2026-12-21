@@ -296,16 +296,16 @@ test('mac: ekrandaki bildirimden ve Mesajlar metninden kod', async () => {
 });
 
 macTest('mac: Mesajlar veritabanindan yalnizca giristen sonra gelenler okunur', async () => {
-  const { sms } = require('./vpn-mac.js'), db = path.join(T, 'chat.db');
+  const { sms } = require('./vpn-mac.js'), db = path.join(T, 'chat.db'), now = Date.now(), after = ortak.fileTime(now);
   const sql = async q => { const x = await mac.run('/usr/bin/sqlite3', [db, q]); assert.equal(x.code, 0, x.err); };
-  const at = ms => `${BigInt(Date.now() + ms - 978307200000) * 1000000n}`;
+  const at = ms => `${BigInt(now + ms - 978307200000) * 1000000n}`;
   await sql("create table message (ROWID integer primary key, text text, attributedBody blob, handle_id integer, is_from_me integer, date integer); create table handle (ROWID integer primary key, id text); insert into handle values (1, '+900000000000')");
   const body = Buffer.concat([Buffer.from('....NSString'), Buffer.from([1, 0x95, 0x84, 1, 0x2b, 18]), Buffer.from('Token code: 222222')]);
   await sql(`insert into message (text, attributedBody, handle_id, is_from_me, date) values ('Token code: 111111', null, 1, 0, ${at(-60000)}), (null, X'${body.toString('hex')}', 1, 0, ${at(1000)}), ('kendi, mesajim' || char(10) || '333333', null, 1, 1, ${at(2000)}), ('virgullu, ğş' || char(10) || '444444', null, null, 0, ${at(3000)})`);
   process.env.PROJELER_MAC_MESAJLAR = db;
-  assert.deepEqual(await sms({ after: ortak.fileTime(Date.now()) }), [{ sender: '', text: 'virgullu, ğş\n444444' }, { sender: '+900000000000', text: 'Token code: 222222' }]);
+  assert.deepEqual(await sms({ after }), [{ sender: '', text: 'virgullu, ğş\n444444' }, { sender: '+900000000000', text: 'Token code: 222222' }]);
   process.env.PROJELER_MAC_MESAJLAR = path.join(T, 'yok', 'chat.db');   // Tam Disk Erisimi yoksa da okunamaz
-  assert.deepEqual(await sms({ after: ortak.fileTime(Date.now()) }), []);
+  assert.deepEqual(await sms({ after }), []);
   delete process.env.PROJELER_MAC_MESAJLAR;
 });
 
